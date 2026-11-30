@@ -389,6 +389,9 @@ const SAMPLE = [
 ];
 const SAMPLE_VERSION = 3;
 const isNum = q => q && q.type === 'num';
+// Calificación: 40 intervalos de 500/40 = 12,5. Puesto 1 = 500; puesto n = 500 − 12,5 × (n − 1), redondeado hacia arriba; desde el puesto 41, 0.
+const PTS_MAX = 500, PTS_STEPS = 40;
+const ptsFor = rk => rk >= 1 ? Math.max(0, Math.ceil(PTS_MAX - (PTS_MAX / PTS_STEPS) * (rk - 1))) : 0;
 
 async function hostMain() {
   app.innerHTML = '<div class="wrap"><div class="spin" style="margin-top:20vh"></div></div>';
@@ -439,7 +442,7 @@ async function hostMain() {
 
   function publicState() {
     const q = H.qi >= 0 ? curQ() : null, now = Date.now();
-    const s = {v: 1, ph: H.phase, qi: H.qi, n: H.questions.length, title: H.title, mx: H.N || 0};
+    const s = {v: 1, ph: H.phase, qi: H.qi, n: H.questions.length, title: H.title, mx: PTS_MAX};
     if (q && H.phase !== 'lobby') {
       s.q = isNum(q) ? {t: q.text, ty: 'num', u: q.unit} : {t: q.text, k: q.options.length};
       s.d = q.time;
@@ -533,8 +536,8 @@ async function hostMain() {
   function reveal() {
     if (H.phase !== 'question' && H.phase !== 'closed') return;
     clearTimeout(autoRevealT); autoRevealT = null;
-    const q = curQ(), N = maxPts();
-    // Puntaje por posición: el más cercano gana N (participantes al empezar), el siguiente N-1... mínimo 1. Empates: mismos puntos.
+    const q = curQ();
+    // Empates: mismos puntos (comparten el puesto).
     const dist = id => { const a = H.answers[id]; return isNum(q) ? Math.abs(a.a - q.value) : (a.a === q.correct ? 0 : 1); };
     const answered = players().filter(([id]) => H.answers[id]).map(([id]) => [id, dist(id)]);
     for (const [id, p] of players()) {
@@ -544,7 +547,7 @@ async function hostMain() {
       if (a) {
         const d = dist(id);
         rk = 1 + answered.filter(x => x[1] < d).length;
-        pts = isNum(q) ? Math.max(1, N - rk + 1) : (ok ? N : 0);
+        pts = isNum(q) ? ptsFor(rk) : (ok ? PTS_MAX : 0);
       }
       p.st = ok ? p.st + 1 : 0;
       p.s += pts;
@@ -681,7 +684,7 @@ async function hostMain() {
       ? '<div class="numrow"><label>Respuesta correcta<input data-f="value" inputmode="numeric" value="' + nv(q.value) + '" placeholder="500.000"></label>' +
 
         '<label>Unidad<input data-f="unit" maxlength="8" value="' + esc(q.unit || 'COP') + '"></label></div>' +
-        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. Puntaje por posición: el más cercano gana tantos puntos como participantes haya al empezar; el siguiente, uno menos; y así hasta 1. Quien no responde gana 0.</div>'
+        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. El más cercano gana 500 puntos, el 2.º 488, el 3.º 475… (12,5 menos por puesto, redondeado hacia arriba). Desde el puesto 41 o sin respuesta: 0.</div>'
       : '<div class="opts">' + opts + '</div><div class="mute" style="font-size:13px;margin-top:6px">Marca el círculo de la opción correcta.</div>';
     return '<div class="qcard" data-i="' + i + '"><div class="qhead"><b>Pregunta ' + (i + 1) + '</b>' +
       '<select data-f="type" aria-label="Tipo"><option value="num"' + (isNum(q) ? ' selected' : '') + '>Escribir un valor</option><option value="mc"' + (isNum(q) ? '' : ' selected') + '>Opción múltiple</option></select>' +
