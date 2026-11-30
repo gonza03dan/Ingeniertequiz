@@ -145,6 +145,7 @@ details>summary{cursor:pointer;font-weight:600;padding:4px 0}
 .numin span{font:800 30px var(--hf);color:var(--brand)}
 .numin input{border:0;font:800 32px var(--hf)!important;padding:10px 0;background:transparent;text-align:right;color:var(--ink)}
 .numin input:focus{outline:none}
+.numin .unit{flex:none;font:800 18px var(--hf);color:#fff;background:var(--brand);border-radius:10px;padding:8px 12px;white-space:nowrap}
 .numin:focus-within{outline:3px solid var(--brand2);outline-offset:2px}
 /* board */
 .board{max-width:780px;margin:0 auto}
@@ -216,7 +217,9 @@ const SHAPES = [
 ];
 const DEFAULT_BRAND = {color: '#24323a', color2: '#8ac12f', logo: '', sub: '¿Cuánto cuesta?'};
 const DRAFT_KEY = 'qv-draft-ingeniarte';
-const money = (n, u) => { const s = Math.round(Number(n) || 0).toLocaleString('es-CO'); return !u || u === 'COP' ? '$ ' + s : s + ' ' + u; };
+const isPeso = u => /^(COP|USD|MXN|CLP|ARS|\$)$/i.test(String(u || '').trim());
+const range = (lo, hi, u) => money(lo, isPeso(u) ? '$' : '') + ' – ' + money(hi, u);
+const money = (n, u) => { const s = Math.round(Number(n) || 0).toLocaleString('es-CO'); u = String(u || '').trim(); return (isPeso(u) ? '$ ' : '') + s + (u && u !== '$' ? ' ' + u : ''); };
 const digits = v => { const s = String(v == null ? '' : v).replace(/\D/g, ''); return s ? Math.min(Number(s), 1e12) : null; };
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -729,7 +732,7 @@ function hostMain() {
     }).join('');
     const pl = pos(q.lo), ph2 = pos(q.hi), pv = pos(q.value);
     return '<div class="numres"><div class="card realp"><div class="mute">Precio real</div><div class="price">' + money(q.value, q.unit) + '</div>' +
-      '<div class="mute">Rango aceptado: <b style="color:var(--ink)">' + money(q.lo, q.unit) + ' – ' + money(q.hi, q.unit) + '</b></div></div>' +
+      '<div class="mute">Rango aceptado: <b style="color:var(--ink)">' + range(q.lo, q.hi, q.unit) + '</b></div></div>' +
       '<div class="card stat"><b>' + inR + '</b><span class="mute">de ' + ans.length + ' respuestas<br>dentro del rango</span></div></div>' +
       '<div class="card" style="margin-bottom:16px"><div class="nline"><div class="band" style="left:' + pl + '%;width:' + (ph2 - pl) + '%"></div><div class="axis"></div>' +
       '<div class="mark" style="left:' + pv + '%"><span>' + money(q.value, q.unit) + '</span></div>' + dots +
@@ -971,7 +974,7 @@ function playerMain() {
           if (myAns) return shell(qlabel + '<div class="res none"><div class="mute">Tu respuesta</div><div class="big" style="font-size:38px;color:var(--brand);margin:4px 0 10px">' + money(myAns.a, S.q.u) + '</div><div class="hf" style="font-size:20px;font-weight:800">' + (myAns.acked ? '✓ Respuesta recibida' : 'Enviando…') + '</div><p class="mute" style="margin:6px 0 0">Espera a que termine el tiempo.</p></div>');
           shell('<div class="row" style="justify-content:space-between">' + qlabel + '<span class="pill" style="background:var(--brand);color:var(--on)" id="cd">' + Math.ceil((S.left || 0) / 1000) + ' s</span></div>' +
             '<div class="card center"><div class="kicker">¿Cuánto cuesta?</div><div class="hf" style="font-size:20px;font-weight:700;line-height:1.25">' + esc(S.q.t) + '</div></div><div id="pimg" class="pimg" hidden></div>' +
-            '<form id="nf" style="display:grid;gap:12px;margin:0"><label class="numin"><span>' + (!S.q.u || S.q.u === 'COP' ? '$' : esc(S.q.u)) + '</span><input id="nv" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Tu respuesta"></label>' +
+            '<form id="nf" style="display:grid;gap:12px;margin:0"><label class="numin">' + (isPeso(S.q.u) ? '<span>$</span>' : '') + '<input id="nv" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Tu respuesta">' + (S.q.u && S.q.u !== '$' ? '<b class="unit">' + esc(S.q.u) + '</b>' : '') + '</label>' +
             '<button class="pri" type="submit" id="nsend" style="padding:16px;font-size:19px" disabled>Enviar respuesta</button></form><p class="center mute" style="font-size:13px;margin:0">Solo puedes enviar una respuesta.</p>');
           const inp = document.getElementById('nv'), btn = document.getElementById('nsend');
           inp.addEventListener('input', () => { const v = digits(inp.value); const f = v == null ? '' : v.toLocaleString('es-CO'); if (inp.value !== f) inp.value = f; btn.disabled = v == null; });
@@ -993,7 +996,7 @@ function playerMain() {
           return shell(qlabel + '<div class="res ' + cls2 + '"><div class="big" style="font-size:34px">' + t2 + '</div>' +
             (ok === 1 ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + '</div>' + (streak > 1 ? '<div>Racha de ' + streak + ' 🔥</div>' : '') : '') +
             (mineV != null ? '<div style="margin-top:6px">Tu respuesta: <b>' + money(mineV, S.q.u) + '</b></div>' : '') + '</div>' +
-            '<div class="card center"><div class="mute">Precio real</div><div class="big" style="font-size:36px;color:var(--brand)">' + money(S.c, S.q.u) + '</div><div class="mute" style="font-size:14px">Rango aceptado: ' + money(S.lo, S.q.u) + ' – ' + money(S.hi, S.q.u) + '</div></div>' +
+            '<div class="card center"><div class="mute">Precio real</div><div class="big" style="font-size:36px;color:var(--brand)">' + money(S.c, S.q.u) + '</div><div class="mute" style="font-size:14px">Rango aceptado: ' + range(S.lo, S.hi, S.q.u) + '</div></div>' +
             '<div class="rankcard"><div class="mute">Vas en el puesto</div><b>' + rank + '</b><span class="mute"> de ' + total + '</span><div class="mute">' + fmt(score) + ' puntos</div></div>');
         }
         const cls = ok === 1 ? 'good' : ok === 0 ? 'bad' : 'none';
