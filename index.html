@@ -439,7 +439,7 @@ async function hostMain() {
 
   function publicState() {
     const q = H.qi >= 0 ? curQ() : null, now = Date.now();
-    const s = {v: 1, ph: H.phase, qi: H.qi, n: H.questions.length, title: H.title};
+    const s = {v: 1, ph: H.phase, qi: H.qi, n: H.questions.length, title: H.title, mx: H.N || 0};
     if (q && H.phase !== 'lobby') {
       s.q = isNum(q) ? {t: q.text, ty: 'num', u: q.unit} : {t: q.text, k: q.options.length};
       s.d = q.time;
@@ -452,7 +452,7 @@ async function hostMain() {
     }
     s.pl = ranking().map(([id, p], i) => {
       const l = p.l && p.l.qi === H.qi ? p.l : null;
-      return [id, p.n, p.s, i + 1, l ? l.pts : 0, l ? (l.ok ? 1 : (l.a < 0 ? -1 : 0)) : -1, p.st];
+      return [id, p.n, p.s, i + 1, l ? l.pts : 0, l ? (l.ok ? 1 : (l.a < 0 ? -1 : 0)) : -1, p.st, l ? l.rk || 0 : 0];
     });
     return s;
   }
@@ -528,25 +528,27 @@ async function hostMain() {
   function reveal() {
     if (H.phase !== 'question') return;
     clearTimeout(autoRevealT); autoRevealT = null;
-    const q = curQ();
+    const q = curQ(), N = maxPts();
+    // Puntaje por posición: el más cercano gana N (participantes al empezar), el siguiente N-1... mínimo 1. Empates: mismos puntos.
+    const dist = id => { const a = H.answers[id]; return isNum(q) ? Math.abs(a.a - q.value) : (a.a === q.correct ? 0 : 1); };
+    const answered = players().filter(([id]) => H.answers[id]).map(([id]) => [id, dist(id)]);
     for (const [id, p] of players()) {
       const a = H.answers[id];
-      let ok, base = 0;
-      if (isNum(q)) {
-        ok = !!a && a.a >= q.lo && a.a <= q.hi;
-        if (ok) { const span = Math.max(q.value - q.lo, q.hi - q.value, 1); const close = Math.max(0, 1 - Math.abs(a.a - q.value) / span); base = 500 + 500 * close; }
-      } else {
-        ok = !!a && a.a === q.correct;
-        if (ok) base = 1000;
+      const ok = !!a && (isNum(q) ? a.a >= q.lo && a.a <= q.hi : a.a === q.correct);
+      let pts = 0, rk = 0;
+      if (a) {
+        const d = dist(id);
+        rk = 1 + answered.filter(x => x[1] < d).length;
+        pts = isNum(q) ? Math.max(1, N - rk + 1) : (ok ? N : 0);
       }
-      let pts = 0;
-      if (ok) { p.st += 1; pts = Math.round(base) + Math.min(p.st - 1, 5) * 100; } else p.st = 0;
+      p.st = ok ? p.st + 1 : 0;
       p.s += pts;
-      p.l = {qi: H.qi, a: a ? a.a : -1, ok, pts};
-      p.h[H.qi] = {a: a ? a.a : -1, ok, pts, ms: a ? a.ms : null};
+      p.l = {qi: H.qi, a: a ? a.a : -1, ok, pts, rk};
+      p.h[H.qi] = {a: a ? a.a : -1, ok, pts, rk, ms: a ? a.ms : null};
     }
     H.phase = 'reveal'; saveGame(); pushNow(); render();
   }
+  function maxPts() { return Math.max(1, H.N || Object.keys(H.players).length); }
   function next() {
     if (H.phase === 'reveal') { H.phase = 'board'; saveGame(); pushNow(); render(); return; }
     if (H.qi + 1 < H.questions.length) startQuestion(H.qi + 1);
@@ -675,7 +677,7 @@ async function hostMain() {
         '<label>Mínimo aceptado<input data-f="lo" inputmode="numeric" value="' + nv(q.lo) + '" placeholder="450.000"></label>' +
         '<label>Máximo aceptado<input data-f="hi" inputmode="numeric" value="' + nv(q.hi) + '" placeholder="550.000"></label>' +
         '<label>Unidad<input data-f="unit" maxlength="8" value="' + esc(q.unit || 'COP') + '"></label></div>' +
-        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. Suman de 500 a 1.000 puntos si queda dentro del rango, según qué tan cerca quede de la respuesta correcta. El tiempo no da puntos.</div>'
+        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. Puntaje por posición: el más cercano gana tantos puntos como participantes haya al empezar; el siguiente, uno menos; y así hasta 1. Quien no responde gana 0.</div>'
       : '<div class="opts">' + opts + '</div><div class="mute" style="font-size:13px;margin-top:6px">Marca el círculo de la opción correcta.</div>';
     return '<div class="qcard" data-i="' + i + '"><div class="qhead"><b>Pregunta ' + (i + 1) + '</b>' +
       '<select data-f="type" aria-label="Tipo"><option value="num"' + (isNum(q) ? ' selected' : '') + '>Escribir un valor</option><option value="mc"' + (isNum(q) ? '' : ' selected') + '>Opción múltiple</option></select>' +
@@ -920,7 +922,7 @@ async function hostMain() {
       case 'sample': draft.questions = JSON.parse(JSON.stringify(SAMPLE)); saveDraft(); renderSetup(); break;
       case 'create': createRoom(); break;
       case 'copyUrl': copy(joinUrl()); break;
-      case 'start': if (Object.keys(H.players).length) startQuestion(0); break;
+      case 'start': if (Object.keys(H.players).length) { H.N = Object.keys(H.players).length; startQuestion(0); } break;
       case 'reveal': reveal(); break;
       case 'next': next(); break;
       case 'finish': finishNow(); break;
@@ -1094,10 +1096,10 @@ function playerMain() {
       case 'board': {
         if (S.q && S.q.ty === 'num') {
           const mineV = myAns && myAns.qi === S.qi ? myAns.a : null;
-          const cls2 = ok === 1 ? 'good' : ok === 0 ? 'bad' : 'none';
-          const t2 = ok === 1 ? '¡Dentro del rango!' : ok === 0 ? 'Fuera del rango' : 'Se acabó el tiempo';
+          const cls2 = ok === 1 || mine[7] === 1 ? 'good' : ok === 0 ? 'bad' : 'none';
+          const t2 = mine[7] === 1 ? '¡El más cercano! 🎯' : ok === 1 ? '¡Dentro del rango!' : ok === 0 ? 'Fuera del rango' : 'Se acabó el tiempo';
           return shell(qlabel + '<div class="res ' + cls2 + '"><div class="big" style="font-size:34px">' + t2 + '</div>' +
-            (ok === 1 ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + '</div>' + (streak > 1 ? '<div>Racha de ' + streak + ' 🔥</div>' : '') : '') +
+            (mineV != null ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + (pts === 1 ? ' punto' : ' puntos') + '</div>' + (mine[7] ? '<div>Quedaste de <b>' + mine[7] + '.º</b> más cercano' + (S.mx ? ' · máximo ' + S.mx : '') + '</div>' : '') : '') +
             (mineV != null ? '<div style="margin-top:6px">Tu respuesta: <b>' + money(mineV, S.q.u) + '</b></div><div class="closeness">' + closeTxt(mineV, S.c, S.q.u) + '</div>' : '') + '</div>' +
             '<div class="card center"><div class="mute">Precio real</div><div class="big" style="font-size:36px;color:var(--brand)">' + money(S.c, S.q.u) + '</div><div class="mute" style="font-size:14px">Rango aceptado: ' + range(S.lo, S.hi, S.q.u) + '</div></div>' +
             leadersCard(mine, total));
@@ -1106,7 +1108,7 @@ function playerMain() {
         const title = ok === 1 ? '¡Correcto!' : ok === 0 ? 'Incorrecto' : 'Se acabó el tiempo';
         const corr = S.q && S.q.o ? S.q.o[S.c] : '';
         return shell(qlabel + '<div class="res ' + cls + '"><div class="big" style="font-size:40px">' + title + '</div>' +
-          (ok === 1 ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + '</div>' + (streak > 1 ? '<div>Racha de ' + streak + ' 🔥</div>' : '') : '<div style="margin-top:6px">Respuesta correcta: <b>' + esc(corr) + '</b></div>') + '</div>' +
+          (ok === 1 ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + '</div>' : '<div style="margin-top:6px">Respuesta correcta: <b>' + esc(corr) + '</b></div>') + '</div>' +
           leadersCard(mine, total));
       }
       case 'end':
