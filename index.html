@@ -373,15 +373,22 @@ const SAMPLE = [
   NQ('Una empanada de 32 cm', 22000, 15000, 30000, '/fotos/Empanada.jpg'),
   NQ('Paquete de velitas tradicional x 12 unidades', 10000, 5000, 15000, '/fotos/Velas.jpg'),
   NQ('Pollo asado de barrio en Bogotá', 40000, 35000, 45000, '/fotos/Pollo.jpg'),
-  NQ('Un trayecto de 1,5 km en bicitaxi en Bogotá', 3000, 1500, 4500, '/fotos/Bicitaxi.jpg')
+  NQ('Un trayecto de 1,5 km en bicitaxi en Bogotá', 3000, 1500, 4500, '/fotos/Bicitaxi.jpg'),
+  NQ('Tiquete de metro sencillo en Ciudad del Cabo, Sudáfrica', 2000, 1000, 4000),
+  NQ('Un sobre de láminas del álbum del Mundial Rusia 2018 (precio en 2018)', 2100, 1500, 3500)
 ];
+const SAMPLE_VERSION = 3;
 const isNum = q => q && q.type === 'num';
 
 async function hostMain() {
   app.innerHTML = '<div class="wrap"><div class="spin" style="margin-top:20vh"></div></div>';
   const savedDraft = await IDB.get(DRAFT_KEY), savedGame = await IDB.get('qv-game');
-  let draft = savedDraft || LS.get(DRAFT_KEY, null) || {title: 'Ingeniarte', broker: 0, custom: '', questions: JSON.parse(JSON.stringify(SAMPLE))};
+  let draft = savedDraft || LS.get(DRAFT_KEY, null) || {sv: SAMPLE_VERSION, title: 'Ingeniarte', broker: 0, custom: '', questions: JSON.parse(JSON.stringify(SAMPLE))};
   draft.brand = Object.assign({}, DEFAULT_BRAND, draft.brand || {});
+  if ((draft.sv || 1) < SAMPLE_VERSION) {
+    for (const q of SAMPLE) if (!draft.questions.some(x => x.text === q.text)) draft.questions.push(JSON.parse(JSON.stringify(q)));
+    draft.sv = SAMPLE_VERSION;
+  }
   const FOTO_FIX = {'/fotos/parranda.jpg': '/fotos/Diomedes.jpg', '/fotos/lustrada.jpg': '/fotos/LUSTRADA.jpg', '/fotos/empanada.jpg': '/fotos/Empanada.jpg', '/fotos/velas.jpg': '/fotos/Velas.jpg', '/fotos/pollo.jpg': '/fotos/Pollo.jpg', '/fotos/bicitaxi.jpg': '/fotos/Bicitaxi.jpg'};
   for (const q of draft.questions) { if (FOTO_FIX[q.img]) q.img = FOTO_FIX[q.img]; if (q.img === undefined) { const m = SAMPLE.find(x => x.text === q.text); q.img = m ? m.img : ''; } }
   let H = savedGame || LS.get('qv-game', null);
@@ -729,7 +736,7 @@ async function hostMain() {
           img: isImg(q.img) ? q.img : '', time: [5, 10, 15, 20, 30, 45, 60, 90, 120].includes(q.time) ? q.time : 30}));
         qs.forEach(q => { while (q.options.length < 4) q.options.push(''); });
         const b = d.brand || {};
-        draft = {title: String(d.title || 'Ingeniarte').slice(0, 60), broker: draft.broker, custom: draft.custom, questions: qs,
+        draft = {sv: SAMPLE_VERSION, title: String(d.title || 'Ingeniarte').slice(0, 60), broker: draft.broker, custom: draft.custom, questions: qs,
           brand: {color: isHex(b.color) ? b.color : DEFAULT_BRAND.color, color2: isHex(b.color2) ? b.color2 : DEFAULT_BRAND.color2, logo: isLogo(b.logo) ? b.logo : '', sub: String(b.sub || '').slice(0, 70)}};
         applyBrand(draft.brand); saveDraftNow(); renderSetup(); toast('Copia cargada: ' + qs.length + ' preguntas.');
       };
