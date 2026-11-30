@@ -59,7 +59,7 @@ label{font-weight:600;font-size:14px;color:var(--mute);display:grid;gap:6px}
 .qhead b{flex:1;font-family:var(--hf)}
 .qhead select{width:auto}
 .qhead button{min-height:38px;padding:6px 12px;font-size:14px}
-.numrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 110px;gap:10px;margin-top:10px}
+.numrow{display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:10px;margin-top:10px}
 .opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
 .opt{display:flex;align-items:center;gap:8px;border-radius:12px;padding:6px 10px;color:#fff}
 .opt input[type=radio]{width:22px;height:22px;flex:none;accent-color:#fff;margin:0}
@@ -193,7 +193,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .ab:nth-child(2){animation-delay:.05s}.ab:nth-child(3){animation-delay:.1s}.ab:nth-child(4){animation-delay:.15s}
 .ab .shape{width:44px;height:44px}
 .res{border-radius:20px;padding:28px 18px;text-align:center;color:#fff;box-shadow:var(--sh);animation:pop .45s ease-out}
-.res.good{background:var(--ok)}.res.bad{background:var(--bad)}.res.none{background:#fff;color:var(--ink)}
+.res.good{background:var(--ok)}.res.mid{background:var(--brand);color:var(--on)}.res.bad{background:var(--bad)}.res.none{background:#fff;color:var(--ink)}
 .big{font:800 clamp(32px,6vw,64px)/1.08 var(--hf)}
 .spin{width:44px;height:44px;border-radius:50%;border:5px solid #d5dce7;border-top-color:var(--brand);animation:sp 1s linear infinite;margin:0 auto}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -448,7 +448,7 @@ async function hostMain() {
     if (H.phase === 'ready') s.left = Math.max(0, READY_MS - (now - H.readyAt));
     if (H.phase === 'question') { s.left = Math.max(0, q.time * 1000 - (now - H.qStart)); s.na = Object.keys(H.answers).length; }
     if (q && (H.phase === 'reveal' || H.phase === 'board' || H.phase === 'end')) {
-      if (isNum(q)) { s.c = q.value; s.lo = q.lo; s.hi = q.hi; } else { s.c = q.correct; s.cnt = counts(); }
+      if (isNum(q)) { s.c = q.value; } else { s.c = q.correct; s.cnt = counts(); }
     }
     s.pl = ranking().map(([id, p], i) => {
       const l = p.l && p.l.qi === H.qi ? p.l : null;
@@ -534,7 +534,7 @@ async function hostMain() {
     const answered = players().filter(([id]) => H.answers[id]).map(([id]) => [id, dist(id)]);
     for (const [id, p] of players()) {
       const a = H.answers[id];
-      const ok = !!a && (isNum(q) ? a.a >= q.lo && a.a <= q.hi : a.a === q.correct);
+      const ok = !!a && (isNum(q) ? dist(id) === Math.min(...answered.map(x => x[1])) : a.a === q.correct);
       let pts = 0, rk = 0;
       if (a) {
         const d = dist(id);
@@ -567,8 +567,7 @@ async function hostMain() {
       const n = 'Pregunta ' + (i + 1) + ': ';
       if (!String(q.text || '').trim()) errs.push(n + 'falta el enunciado.');
       if (isNum(q)) {
-        if (q.value == null || q.lo == null || q.hi == null) errs.push(n + 'completa respuesta correcta, mínimo y máximo.');
-        else if (!(q.lo <= q.value && q.value <= q.hi)) errs.push(n + 'la respuesta correcta debe estar entre el mínimo y el máximo.');
+        if (q.value == null) errs.push(n + 'falta la respuesta correcta.');
         return;
       }
       const opts = q.options.map(o => String(o || '').trim());
@@ -582,7 +581,7 @@ async function hostMain() {
     const errs = validate();
     if (errs.length) { toast(errs.slice(0, 4).join(' ')); return; }
     const qs = draft.questions.map(q => {
-      if (isNum(q)) return {type: 'num', text: q.text.trim(), value: q.value, lo: q.lo, hi: q.hi, unit: String(q.unit || 'COP').trim().slice(0, 8) || 'COP', time: q.time, img: isImg(q.img) ? q.img : ''};
+      if (isNum(q)) return {type: 'num', text: q.text.trim(), value: q.value, unit: String(q.unit || 'COP').trim().slice(0, 8) || 'COP', time: q.time, img: isImg(q.img) ? q.img : ''};
       const pairs = q.options.map((o, k) => [String(o || '').trim(), k]).filter(x => x[0]);
       return {text: q.text.trim(), options: pairs.map(x => x[0]), correct: pairs.findIndex(x => x[1] === q.correct), time: q.time, img: isImg(q.img) ? q.img : ''};
     });
@@ -592,7 +591,7 @@ async function hostMain() {
     saveGame(); render(); connectHost();
   }
 
-  const toText = () => draft.questions.map(q => isNum(q) ? [q.text, '=' + q.value, q.lo, q.hi, q.time].join(' | ') : [q.text, ...q.options.map((o, k) => o ? o + (k === q.correct ? '*' : '') : '').filter(Boolean), q.time].join(' | ')).join('\n');
+  const toText = () => draft.questions.map(q => isNum(q) ? [q.text, '=' + q.value, q.time].join(' | ') : [q.text, ...q.options.map((o, k) => o ? o + (k === q.correct ? '*' : '') : '').filter(Boolean), q.time].join(' | ')).join('\n');
   function fromText(txt) {
     const out = [];
     for (const line of txt.split(/\r?\n/)) {
@@ -601,8 +600,9 @@ async function hostMain() {
       if (parts.length < 3) continue;
       if (/^=/.test(parts[1])) {
         const nums = parts.slice(1).map(digits);
-        if (nums.length >= 3 && nums.slice(0, 3).every(x => x != null)) {
-          out.push(Object.assign(NQ(parts[0], nums[0], nums[1], nums[2]), {time: nums[3] ? Math.min(120, Math.max(5, nums[3])) : 30}));
+        if (nums[0] != null) {
+          const t = nums.length >= 4 ? nums[3] : nums.length === 2 ? nums[1] : null; // acepta el formato viejo con rango
+          out.push(Object.assign(NQ(parts[0], nums[0]), {time: t ? Math.min(120, Math.max(5, t)) : 30}));
           continue;
         }
       }
@@ -674,8 +674,7 @@ async function hostMain() {
     const nv = v => v == null ? '' : Number(v).toLocaleString('es-CO');
     const body = isNum(q)
       ? '<div class="numrow"><label>Respuesta correcta<input data-f="value" inputmode="numeric" value="' + nv(q.value) + '" placeholder="500.000"></label>' +
-        '<label>Mínimo aceptado<input data-f="lo" inputmode="numeric" value="' + nv(q.lo) + '" placeholder="450.000"></label>' +
-        '<label>Máximo aceptado<input data-f="hi" inputmode="numeric" value="' + nv(q.hi) + '" placeholder="550.000"></label>' +
+
         '<label>Unidad<input data-f="unit" maxlength="8" value="' + esc(q.unit || 'COP') + '"></label></div>' +
         '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. Puntaje por posición: el más cercano gana tantos puntos como participantes haya al empezar; el siguiente, uno menos; y así hasta 1. Quien no responde gana 0.</div>'
       : '<div class="opts">' + opts + '</div><div class="mute" style="font-size:13px;margin-top:6px">Marca el círculo de la opción correcta.</div>';
@@ -707,7 +706,7 @@ async function hostMain() {
       '<div class="row"><button data-act="add">+ Agregar pregunta</button><span class="grow"></span></div></section>' +
       '<section class="sec"><h2><span class="num">3</span>Opciones avanzadas</h2><div class="card">' +
       '<details><summary>Importar / exportar preguntas como texto (para pegar desde Excel)</summary>' +
-      '<p class="mute" style="font-size:14px">Una pregunta por línea: <code>Situación | =respuesta | mínimo | máximo | segundos</code> para preguntas de valor (ej. <code>Pollo asado | =40000 | 35000 | 45000 | 30</code>), o <code>Pregunta | opción | opción correcta* | opción | segundos</code> para opción múltiple. También acepta columnas separadas por tabulación copiadas desde Excel.</p>' +
+      '<p class="mute" style="font-size:14px">Una pregunta por línea: <code>Situación | =respuesta | segundos</code> para preguntas de valor (ej. <code>Pollo asado | =40000 | 30</code>), o <code>Pregunta | opción | opción correcta* | opción | segundos</code> para opción múltiple. También acepta columnas separadas por tabulación copiadas desde Excel.</p>' +
       '<textarea id="bulk" rows="7">' + esc(toText()) + '</textarea><div class="row" style="margin-top:10px"><button data-act="copyBulk">Copiar</button><button data-act="loadBulk">Reemplazar preguntas con este texto</button><button data-act="sample">Restaurar preguntas de Ingeniarte</button></div></details>' +
       '<details style="margin-top:8px" open><summary>Copia de seguridad (con fotos y logo)</summary><p class="mute" style="font-size:14px">Descarga el quiz completo en un archivo para guardarlo o pasarlo a otro computador. Luego cárgalo con el otro botón.</p>' +
       '<div class="row"><button data-act="export">⬇ Descargar copia del quiz</button><button data-act="import">⬆ Cargar copia</button><input type="file" id="importfile" accept=".json,application/json" hidden></div></details>' +
@@ -721,7 +720,7 @@ async function hostMain() {
       const q = draft.questions[+c.dataset.i], f = e.target.dataset.f;
       if (f === 'text') q.text = e.target.value; else if (f === 'o') q.options[+e.target.dataset.k] = e.target.value;
       else if (f === 'unit') q.unit = e.target.value;
-      else if (f === 'value' || f === 'lo' || f === 'hi') {
+      else if (f === 'value') {
         const v = digits(e.target.value); q[f] = v;
         const formatted = v == null ? '' : v.toLocaleString('es-CO');
         if (e.target.value !== formatted) { e.target.value = formatted; e.target.setSelectionRange(formatted.length, formatted.length); }
@@ -803,24 +802,27 @@ async function hostMain() {
 
   function numReveal(q) {
     const ans = Object.entries(H.answers).filter(([id]) => H.players[id]).map(([id, a]) => ({n: H.players[id].n, v: a.a, ms: a.ms}));
-    const inR = ans.filter(x => x.v >= q.lo && x.v <= q.hi).length;
-    const near = ans.slice().sort((a, b) => Math.abs(a.v - q.value) - Math.abs(b.v - q.value) || a.ms - b.ms).slice(0, 3);
-    const span = Math.max(q.hi - q.lo, 1), d0 = Math.max(0, q.lo - span * 1.2), d1 = q.hi + span * 1.2;
+    const sorted = ans.slice().sort((a, b) => Math.abs(a.v - q.value) - Math.abs(b.v - q.value) || a.ms - b.ms);
+    const near = sorted.slice(0, 3), topD = near.length ? Math.abs(near[near.length - 1].v - q.value) : -1;
+    const avg = ans.length ? ans.reduce((t, x) => t + x.v, 0) / ans.length : 0;
+    const devs = ans.map(x => Math.abs(x.v - q.value)).sort((a, b) => a - b);
+    const spread = Math.max(devs.length ? devs[Math.floor(devs.length * 0.85)] : 0, q.value * 0.3, 1);
+    const d0 = Math.max(0, q.value - spread * 1.15), d1 = q.value + spread * 1.15;
     const pos = v => Math.max(0, Math.min(100, (v - d0) / (d1 - d0) * 100));
     const bins = {};
     const dots = ans.map((x, i) => {
       const p = pos(x.v), b = Math.round(p / 2.2), k = Math.min(9, bins[b] = (bins[b] || 0) + 1);
-      const inside = x.v >= q.lo && x.v <= q.hi;
+      const inside = Math.abs(x.v - q.value) <= topD;
       return '<i class="dot ' + (inside ? 'in' : 'out') + (x.v < d0 || x.v > d1 ? ' edge' : '') + '" style="left:' + p.toFixed(2) + '%;bottom:' + (30 + (k - 1) * 17) + 'px;animation-delay:' + (0.3 + i * 0.03).toFixed(2) + 's" title="' + esc(x.n) + '"></i>';
     }).join('');
-    const pl = pos(q.lo), ph2 = pos(q.hi), pv = pos(q.value);
+    const pv = pos(q.value);
     return '<div class="numres"><div class="card realp"><div class="mute">Precio real</div><div class="price">' + money(q.value, q.unit) + '</div>' +
-      '<div class="mute">Rango aceptado: <b style="color:var(--ink)">' + range(q.lo, q.hi, q.unit) + '</b></div></div>' +
-      '<div class="card stat"><b>' + inR + '</b><span class="mute">de ' + ans.length + ' respuestas<br>dentro del rango</span></div></div>' +
-      '<div class="card" style="margin-bottom:16px"><div class="nline"><div class="band" style="left:' + pl + '%;width:' + (ph2 - pl) + '%"></div><div class="axis"></div>' +
+      '</div>' +
+      '<div class="card stat"><span class="mute">Promedio del grupo</span><b style="font-size:clamp(22px,2.6vw,32px);color:var(--ink);margin:6px 0">' + (ans.length ? money(avg, q.unit) : '—') + '</b><span class="mute">' + ans.length + (ans.length === 1 ? ' respuesta' : ' respuestas') + '</span></div></div>' +
+      '<div class="card" style="margin-bottom:16px"><div class="nline"><div class="axis"></div>' +
       '<div class="mark" style="left:' + pv + '%"><span>' + money(q.value, q.unit) + '</span></div>' + dots +
-      '<span class="lab" style="left:' + pl + '%">' + money(q.lo, q.unit) + '</span><span class="lab" style="left:' + ph2 + '%">' + money(q.hi, q.unit) + '</span></div>' +
-      '<div class="row mute" style="font-size:13px;gap:16px"><span><i class="dot in sw"></i> Dentro del rango</span><span><i class="dot out sw"></i> Fuera del rango</span>' + (ans.length ? '' : '<span>Nadie respondió.</span>') + '</div></div>' +
+      '<span class="lab" style="left:0%">' + money(d0, q.unit) + '</span><span class="lab" style="left:100%">' + money(d1, q.unit) + (ans.some(x => x.v > d1) ? ' o más' : '') + '</span></div>' +
+      '<div class="row mute" style="font-size:13px;gap:16px"><span><i class="dot in sw"></i> Los 3 más cercanos</span><span><i class="dot out sw"></i> Demás respuestas</span>' + (ans.length ? '' : '<span>Nadie respondió.</span>') + '</div></div>' +
       '<div class="duo">' + (near.length ? '<div class="card"><b class="hf">Los más cercanos</b><div class="near">' + near.map((x, i) =>
         '<div class="nrow"><span class="pos">' + (i + 1) + '</span><span class="grow">' + esc(x.n) + '</span><b>' + money(x.v, q.unit) + '</b><span class="mute" style="min-width:130px;text-align:right;white-space:nowrap">' + (x.v === q.value ? '¡Exacto!' : (x.v > q.value ? '+' : '−') + money(Math.abs(x.v - q.value), q.unit)) + '</span></div>').join('') + '</div></div>' : '') +
       '<div class="card"><b class="hf">🏆 Van liderando</b><div class="near">' + ranking().slice(0, 3).map(([, p], i) =>
@@ -878,15 +880,15 @@ async function hostMain() {
     const rk = ranking(), top = [rk[1], rk[0], rk[2]], hs = [150, 210, 110], places = [2, 1, 3], cols = ['#8b98ab', 'var(--brand2)', '#b8743a'];
     const pod = top.map((e, i) => e ? '<div class="pod"><div class="nm">' + esc(e[1].n) + '</div><div class="mute" style="margin-bottom:8px">' + fmt(e[1].s) + ' pts</div><div class="blk" style="height:' + hs[i] + 'px;background:' + cols[i] + '">' + places[i] + '</div></div>' : '<div class="pod"></div>').join('');
     const qn = H.questions.length;
-    const rows = rk.map(([, p], i) => '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(p.n) + '</td><td class="n">' + p.h.filter(x => x && x.ok).length + ' / ' + qn + '</td><td class="n">' + fmt(p.s) + '</td></tr>').join('');
+    const rows = rk.map(([, p], i) => '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(p.n) + '</td><td class="n">' + p.h.filter(x => x && x.ok).length + '</td><td class="n">' + fmt(p.s) + '</td></tr>').join('');
     app.innerHTML = header('<button class="onbrand" data-act="new">Nueva partida</button>') + '<div class="wrap"><h2 class="center" style="font-size:clamp(28px,3.6vw,44px);margin:0 0 8px">¡Felicitaciones!</h2><div class="podium">' + pod + '</div>' +
       '<div class="card"><div class="row" style="margin-bottom:10px"><b class="grow hf">Resultados · ' + rk.length + ' participantes</b><button data-act="csv">Descargar CSV</button><button data-act="copyRes">Copiar para Excel</button></div>' +
-      '<div style="overflow-x:auto"><table><thead><tr><th class="n">#</th><th>Participante</th><th class="n">Aciertos</th><th class="n">Puntos</th></tr></thead><tbody>' + rows + '</tbody></table></div></div></div>';
+      '<div style="overflow-x:auto"><table><thead><tr><th class="n">#</th><th>Participante</th><th class="n">Veces 1.º</th><th class="n">Puntos</th></tr></thead><tbody>' + rows + '</tbody></table></div></div></div>';
     if (rk.length) setTimeout(() => confetti(brandColors()), 900);
   }
 
   function resultsTable(sep) {
-    const lines = [['Puesto', 'Participante', 'Puntos', 'Aciertos', ...H.questions.map((_, i) => 'P' + (i + 1))]];
+    const lines = [['Puesto', 'Participante', 'Puntos', 'Veces más cercano', ...H.questions.map((_, i) => 'P' + (i + 1))]];
     ranking().forEach(([, p], i) => lines.push([i + 1, p.n, p.s, p.h.filter(x => x && x.ok).length, ...H.questions.map((q, k) => {
       const x = p.h[k]; return !x ? '' : x.a < 0 ? 'sin respuesta' : (isNum(q) ? x.a + ' → ' : '') + (x.ok ? 'OK ' : 'X ') + x.pts;
     })]));
@@ -1096,12 +1098,13 @@ function playerMain() {
       case 'board': {
         if (S.q && S.q.ty === 'num') {
           const mineV = myAns && myAns.qi === S.qi ? myAns.a : null;
-          const cls2 = ok === 1 || mine[7] === 1 ? 'good' : ok === 0 ? 'bad' : 'none';
-          const t2 = mine[7] === 1 ? '¡El más cercano! 🎯' : ok === 1 ? '¡Dentro del rango!' : ok === 0 ? 'Fuera del rango' : 'Se acabó el tiempo';
+          const rk = mine[7] || 0;
+          const cls2 = rk === 1 ? 'good' : rk ? 'mid' : 'none';
+          const t2 = rk === 1 ? '¡El más cercano! 🎯' : rk ? 'Quedaste ' + rk + '.º más cercano' : 'Se acabó el tiempo';
           return shell(qlabel + '<div class="res ' + cls2 + '"><div class="big" style="font-size:34px">' + t2 + '</div>' +
-            (mineV != null ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + (pts === 1 ? ' punto' : ' puntos') + '</div>' + (mine[7] ? '<div>Quedaste de <b>' + mine[7] + '.º</b> más cercano' + (S.mx ? ' · máximo ' + S.mx : '') + '</div>' : '') : '') +
+            (rk ? '<div class="hf" style="font-size:28px;font-weight:800">+' + fmt(pts) + (pts === 1 ? ' punto' : ' puntos') + '</div>' + (rk > 1 && S.mx ? '<div>El más cercano ganó ' + S.mx + '</div>' : '') : '') +
             (mineV != null ? '<div style="margin-top:6px">Tu respuesta: <b>' + money(mineV, S.q.u) + '</b></div><div class="closeness">' + closeTxt(mineV, S.c, S.q.u) + '</div>' : '') + '</div>' +
-            '<div class="card center"><div class="mute">Precio real</div><div class="big" style="font-size:36px;color:var(--brand)">' + money(S.c, S.q.u) + '</div><div class="mute" style="font-size:14px">Rango aceptado: ' + range(S.lo, S.hi, S.q.u) + '</div></div>' +
+            '<div class="card center"><div class="mute">Precio real</div><div class="big" style="font-size:36px;color:var(--brand)">' + money(S.c, S.q.u) + '</div></div>' +
             leadersCard(mine, total));
         }
         const cls = ok === 1 ? 'good' : ok === 0 ? 'bad' : 'none';
