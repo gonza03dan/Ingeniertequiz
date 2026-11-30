@@ -106,6 +106,19 @@ details>summary{cursor:pointer;font-weight:600;padding:4px 0}
 .colb i{display:block;width:100%;border-radius:10px 10px 4px 4px;height:var(--h);min-height:8px;animation:grow .7s ease-out backwards;transform-origin:bottom}
 .colb.dim{opacity:.35}
 @keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+/* photos */
+.photo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.photo img{height:72px;max-width:140px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.photo button{min-height:38px;padding:6px 12px;font-size:14px}
+.qimg{display:flex;justify-content:center;margin:-6px 0 18px;animation:rise .45s ease-out}
+.qimg img{max-height:min(40vh,420px);max-width:100%;border-radius:var(--r);box-shadow:var(--sh);background:#fff;object-fit:contain}
+.withimg{padding-top:14px}.withimg .prog{margin-bottom:12px}
+.withimg .qtext{font-size:clamp(22px,2.8vw,38px);padding:16px 22px;margin-bottom:14px}
+.withimg .qimg{margin:0 0 14px}.withimg .qimg img{max-height:30vh}
+.withimg .qmid{margin-bottom:12px}.withimg .tile{min-height:72px;padding:14px 18px}
+.pimg{display:flex;justify-content:center}
+.pimg[hidden]{display:none}
+.pimg img{max-height:26vh;max-width:100%;border-radius:14px;box-shadow:var(--sh);object-fit:contain;background:#fff}
 /* numeric */
 .kicker{font:700 clamp(14px,1.4vw,18px) var(--hf);color:var(--brand2);filter:brightness(.8);text-transform:none;margin-bottom:8px;letter-spacing:.02em}
 .guess{display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fff;border-radius:var(--r);box-shadow:var(--sh);padding:14px;border:2px dashed var(--brand2)}
@@ -210,11 +223,12 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&am
 const rid = n => { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (const x of crypto.getRandomValues(new Uint8Array(n))) s += a[x % a.length]; return s; };
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch (e) {} }
 };
 const fmt = n => Number(n || 0).toLocaleString('es-CO');
 const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
+const isImg = s => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 300000;
 const isLogo = s => typeof s === 'string' && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 120000;
 
 function onColor(hex) {
@@ -344,7 +358,7 @@ function hostMain() {
   applyBrand(H ? H.brand : draft.brand);
 
   const T = k => ROOT + H.pin + '/' + k;
-  const saveDraft = () => LS.set(DRAFT_KEY, draft);
+  const saveDraft = () => { if (!LS.set(DRAFT_KEY, draft)) toast('No se pudo guardar: las fotos ocupan demasiado espacio. Quita alguna o usa fotos más livianas.'); };
   const saveGame = () => H && LS.set('qv-game', H);
   const brokerUrl = () => draft.broker === 'c' ? draft.custom.trim() : (BROKERS[draft.broker] || BROKERS[0]).u;
   const curQ = () => H.questions[H.qi];
@@ -384,7 +398,7 @@ function hostMain() {
     setNet('wait');
     try {
       bus = await openBus(H.broker, [T('join'), T('ans')], onMsg);
-      bus.on('connect', () => { pub(bus, T('brand'), brandMsg(), true); pushNow(); });
+      bus.on('connect', () => { pub(bus, T('brand'), brandMsg(), true); pushImg(); pushNow(); });
     } catch (e) { setNet('err'); toast('No se pudo cargar la librería de conexión. Revisa tu internet.'); }
     clearInterval(tickT); tickT = setInterval(tick, 200);
   }
@@ -442,7 +456,8 @@ function hostMain() {
     }
   }
 
-  function startQuestion(i) { H.qi = i; H.phase = 'ready'; H.readyAt = Date.now(); H.answers = {}; saveGame(); pushNow(); render(); }
+  function pushImg() { if (H && H.qi >= 0) { const q = curQ(); pub(bus, T('img'), {qi: H.qi, src: q && isImg(q.img) ? q.img : ''}, true); } }
+  function startQuestion(i) { H.qi = i; H.phase = 'ready'; H.readyAt = Date.now(); H.answers = {}; saveGame(); pushImg(); pushNow(); render(); }
   function beginAnswers() { H.phase = 'question'; H.qStart = Date.now(); H.answers = {}; saveGame(); pushNow(); render(); }
   function reveal() {
     if (H.phase !== 'question') return;
@@ -474,7 +489,7 @@ function hostMain() {
   }
   function finishNow() { if (H.phase === 'question') reveal(); H.phase = 'end'; saveGame(); pushNow(); render(); }
   function newGame() {
-    if (bus && H) { pub(bus, T('state'), null, true); pub(bus, T('brand'), null, true); const b = bus; setTimeout(() => b.end(true), 800); }
+    if (bus && H) { pub(bus, T('state'), null, true); pub(bus, T('brand'), null, true); pub(bus, T('img'), null, true); const b = bus; setTimeout(() => b.end(true), 800); }
     bus = null; clearInterval(tickT); H = null; shownChips = new Set(); LS.del('qv-game'); applyBrand(draft.brand); render();
   }
 
@@ -500,9 +515,9 @@ function hostMain() {
     const errs = validate();
     if (errs.length) { toast(errs.slice(0, 4).join(' ')); return; }
     const qs = draft.questions.map(q => {
-      if (isNum(q)) return {type: 'num', text: q.text.trim(), value: q.value, lo: q.lo, hi: q.hi, unit: String(q.unit || 'COP').trim().slice(0, 8) || 'COP', time: q.time};
+      if (isNum(q)) return {type: 'num', text: q.text.trim(), value: q.value, lo: q.lo, hi: q.hi, unit: String(q.unit || 'COP').trim().slice(0, 8) || 'COP', time: q.time, img: isImg(q.img) ? q.img : ''};
       const pairs = q.options.map((o, k) => [String(o || '').trim(), k]).filter(x => x[0]);
-      return {text: q.text.trim(), options: pairs.map(x => x[0]), correct: pairs.findIndex(x => x[1] === q.correct), time: q.time};
+      return {text: q.text.trim(), options: pairs.map(x => x[0]), correct: pairs.findIndex(x => x[1] === q.correct), time: q.time, img: isImg(q.img) ? q.img : ''};
     });
     const pin = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
     H = {pin, title: draft.title.trim() || 'Quiz en vivo', brand: Object.assign({}, draft.brand), broker: brokerUrl(), bIdx: draft.broker, questions: qs, players: {}, banned: [],
@@ -533,6 +548,27 @@ function hostMain() {
       out.push({text, options, correct, time});
     }
     return out;
+  }
+  let imgTarget = -1;
+  function readPhoto(file, done) {
+    if (!file || !/^image\//.test(file.type)) { toast('Elige una imagen (JPG o PNG).'); return; }
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let max = 1280, qual = .8, data = '';
+      for (let k = 0; k < 5; k++) {
+        const f = Math.min(1, max / img.width, max / img.height);
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * f)); c.height = Math.max(1, Math.round(img.height * f));
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+        data = c.toDataURL('image/jpeg', qual);
+        if (data.length < 240000) break;
+        max = Math.round(max * .8); qual = Math.max(.55, qual - .08);
+      }
+      if (!isImg(data)) { toast('No se pudo reducir la foto; prueba con otra.'); return; }
+      done(data);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('No se pudo leer la imagen.'); };
+    img.src = url;
   }
   function readLogo(file) {
     if (!file || !/^image\//.test(file.type)) { toast('Elige una imagen PNG o JPG.'); return; }
@@ -580,7 +616,8 @@ function hostMain() {
       '<select data-f="type" aria-label="Tipo"><option value="num"' + (isNum(q) ? ' selected' : '') + '>Escribir un valor</option><option value="mc"' + (isNum(q) ? '' : ' selected') + '>Opción múltiple</option></select>' +
       '<select data-f="time" aria-label="Tiempo">' + times.map(t => '<option value="' + t + '"' + (q.time === t ? ' selected' : '') + '>⏱ ' + t + ' s</option>').join('') + '</select>' +
       (i ? '<button data-act="up" title="Subir">↑</button>' : '') + '<button data-act="dup">Duplicar</button><button data-act="del">Eliminar</button></div>' +
-      '<textarea data-f="text" rows="2" maxlength="200" placeholder="' + (isNum(q) ? 'Describe la situación o el producto' : 'Escribe la pregunta') + '">' + esc(q.text) + '</textarea>' + body + '</div>';
+      '<textarea data-f="text" rows="2" maxlength="200" placeholder="' + (isNum(q) ? 'Describe la situación o el producto' : 'Escribe la pregunta') + '">' + esc(q.text) + '</textarea>' +
+      '<div class="photo">' + (isImg(q.img) ? '<img alt="Foto de la pregunta ' + (i + 1) + '" src="' + q.img + '"><button data-act="qimg">Cambiar foto</button><button data-act="noqimg">Quitar foto</button>' : '<button data-act="qimg">📷 Agregar foto</button><span class="mute" style="font-size:13px">Opcional. Se ve en la pantalla y en los celulares.</span>') + '</div>' + body + '</div>';
   }
   function renderSetup() {
     draft.questions.forEach(q => { while (q.options.length < 4) q.options.push(''); });
@@ -596,7 +633,7 @@ function hostMain() {
       '<span class="grow"></span><button type="button" data-act="logo">' + (b.logo ? 'Cambiar' : 'Subir logo') + '</button>' + (b.logo ? '<button type="button" data-act="nologo">Quitar</button>' : '') + '</div></label>' +
       '<label>Color principal<span class="colorin"><input type="color" id="col1" value="' + b.color + '"><input id="col1t" maxlength="7" value="' + b.color + '"></span></label>' +
       '<label>Color de acento<span class="colorin"><input type="color" id="col2" value="' + b.color2 + '"><input id="col2t" maxlength="7" value="' + b.color2 + '"></span></label></div>' +
-      '<input type="file" id="logofile" accept="image/png,image/jpeg,image/webp" hidden>' +
+      '<input type="file" id="logofile" accept="image/png,image/jpeg,image/webp" hidden><input type="file" id="qimgfile" accept="image/*" hidden>' +
       '<p class="mute" style="font-size:13px;margin:10px 0 0">El logo y los colores se ven en la pantalla proyectada y en los celulares. Usa un logo PNG, idealmente con fondo transparente.</p></div></section>' +
       '<section class="sec"><h2><span class="num">2</span>Preguntas <span class="mute" style="font:500 14px Inter">(' + draft.questions.length + ')</span></h2>' +
       '<div id="editor">' + draft.questions.map(qCard).join('') + '</div>' +
@@ -643,6 +680,7 @@ function hostMain() {
     on('col1t', 'input', e => setCol('color', e.target.value.trim(), 'txt'));
     on('col2t', 'input', e => setCol('color2', e.target.value.trim(), 'txt'));
     on('logofile', 'change', e => readLogo(e.target.files[0]));
+    on('qimgfile', 'change', e => { const i = imgTarget, f = e.target.files[0]; e.target.value = ''; if (f && draft.questions[i]) readPhoto(f, src => { draft.questions[i].img = src; saveDraft(); renderSetup(); }); });
     on('broker', 'change', e => { draft.broker = e.target.value === 'c' ? 'c' : +e.target.value; saveDraft(); document.getElementById('custom').hidden = draft.broker !== 'c'; });
     on('custom', 'input', e => { draft.custom = e.target.value; saveDraft(); });
   }
@@ -714,7 +752,7 @@ function hostMain() {
           : '<div class="guess grow"><span>$ ?</span><small>Escribe tu valor en el celular</small></div><div class="count"><b id="na">' + Object.keys(H.answers).length + '</b><span class="mute">de <span id="np">' + Object.keys(H.players).length + '</span> respuestas</span></div>') + '</div>' +
         (ph === 'question' ? '<div class="row" style="justify-content:flex-end"><button data-act="reveal">Cerrar respuestas</button></div>' : '');
       app.innerHTML = header('<span class="pill">Situación ' + (H.qi + 1) + ' de ' + H.questions.length + '</span><button class="onbrand" data-act="finish">Terminar</button>') +
-        '<div class="wrap">' + prog + '<div class="qtext"><div class="kicker">¿Cuánto cuesta?</div>' + esc(q.text) + '</div>' + mid + '</div>';
+        '<div class="wrap' + (ph !== 'reveal' && isImg(q.img) ? ' withimg' : '') + '">' + prog + '<div class="qtext"><div class="kicker">¿Cuánto cuesta?</div>' + esc(q.text) + '</div>' + (ph !== 'reveal' && isImg(q.img) ? '<div class="qimg"><img alt="" src="' + q.img + '"></div>' : '') + mid + '</div>';
       if (ph === 'ready') setRing(READY_MS - (Date.now() - H.readyAt), READY_MS);
       if (ph === 'question') setRing(q.time * 1000 - (Date.now() - H.qStart), q.time * 1000);
       return;
@@ -735,7 +773,7 @@ function hostMain() {
           : '<div class="count"><b id="na">' + Object.keys(H.answers).length + '</b><span class="mute">de <span id="np">' + Object.keys(H.players).length + '</span> respuestas</span></div><button data-act="reveal">Cerrar respuestas</button>') + '</div>';
     }
     app.innerHTML = header('<span class="pill">Pregunta ' + (H.qi + 1) + ' de ' + H.questions.length + '</span><button class="onbrand" data-act="finish">Terminar</button>') +
-      '<div class="wrap">' + prog + '<div class="qtext">' + esc(q.text) + '</div>' + mid + tiles + '</div>';
+      '<div class="wrap' + (ph !== 'reveal' && isImg(q.img) ? ' withimg' : '') + '">' + prog + '<div class="qtext">' + esc(q.text) + '</div>' + (ph !== 'reveal' && isImg(q.img) ? '<div class="qimg"><img alt="" src="' + q.img + '"></div>' : '') + mid + tiles + '</div>';
     if (ph === 'ready') setRing(READY_MS - (Date.now() - H.readyAt), READY_MS);
     if (ph === 'question') setRing(q.time * 1000 - (Date.now() - H.qStart), q.time * 1000);
   }
@@ -780,6 +818,8 @@ function hostMain() {
       case 'up': { const q = draft.questions.splice(i, 1)[0]; draft.questions.splice(i - 1, 0, q); saveDraft(); renderSetup(); break; }
       case 'logo': document.getElementById('logofile').click(); break;
       case 'nologo': draft.brand.logo = ''; saveDraft(); renderSetup(); break;
+      case 'qimg': imgTarget = i; document.getElementById('qimgfile').click(); break;
+      case 'noqimg': draft.questions[i].img = ''; saveDraft(); renderSetup(); break;
       case 'copyBulk': copy(document.getElementById('bulk').value); break;
       case 'loadBulk': { const qs = fromText(document.getElementById('bulk').value); if (!qs.length) { toast('No encontré preguntas válidas en el texto.'); break; } draft.questions = qs; saveDraft(); renderSetup(); toast(qs.length + ' preguntas cargadas.'); break; }
       case 'sample': draft.questions = JSON.parse(JSON.stringify(SAMPLE)); saveDraft(); renderSetup(); break;
@@ -821,7 +861,7 @@ function playerMain() {
     const mine = S && me ? inRoom() : null;
     app.innerHTML = '<div class="pl"><div class="bar">' + (logoHtml(B) || '<span class="hf">' + esc((S && S.title) || (B && B.title) || 'Quiz en vivo') + '</span>') +
       '<span>' + esc(me && me.name ? me.name : '') + (mine ? ' · ' + fmt(mine[2]) + ' pts' : '') + '</span><span id="net" class="pill">Conectando…</span></div><main>' + body + '</main>' + (sub || '') + '</div>';
-    setNet(netState);
+    setNet(netState); fillImg();
   }
 
   function renderJoin(err) {
@@ -854,7 +894,7 @@ function playerMain() {
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
     if (bus) { try { bus.end(true); } catch (e) {} }
     try {
-      bus = await openBus(me.broker, [T('state'), T('brand'), T('p/' + me.id)], onMsg);
+      bus = await openBus(me.broker, [T('state'), T('brand'), T('img'), T('p/' + me.id)], onMsg);
       bus.on('connect', sendJoin);
     } catch (e) { return renderJoin('No se pudo cargar la conexión. Revisa tus datos o wifi e intenta de nuevo.'); }
     clearTimeout(waitT);
@@ -863,7 +903,17 @@ function playerMain() {
     joinT = setInterval(() => { if (S && S.ph !== 'end' && !inRoom()) sendJoin(); }, 3000);
   }
 
+  let IMG = {qi: -1, src: ''};
+  function fillImg() {
+    const el = document.getElementById('pimg'); if (!el) return;
+    const show = S && IMG.src && IMG.qi === S.qi;
+    el.innerHTML = show ? '<img alt="" src="' + IMG.src + '">' : ''; el.hidden = !show;
+  }
   function onMsg(t, d) {
+    if (t === T('img')) {
+      IMG = d && Number.isInteger(d.qi) && (d.src === '' || isImg(d.src)) ? {qi: d.qi, src: d.src} : {qi: -1, src: ''};
+      fillImg(); return;
+    }
     if (t === T('brand')) {
       if (!d || typeof d !== 'object') return;
       B = {pin: me.pin, title: String(d.title || '').slice(0, 60), sub: String(d.sub || '').slice(0, 70), color: isHex(d.color) ? d.color : '', color2: isHex(d.color2) ? d.color2 : '', logo: isLogo(d.logo) ? d.logo : ''};
@@ -914,13 +964,13 @@ function playerMain() {
       case 'lobby':
         return shell('<div class="res none"><div class="big" style="font-size:34px;color:var(--brand)">¡Estás dentro!</div><p style="margin:8px 0 0">Mira la pantalla principal. El juego empieza pronto.</p></div><p class="center mute">' + total + (total === 1 ? ' participante' : ' participantes') + ' en la sala</p>');
       case 'ready':
-        shell(qlabel + '<div class="card center hf" style="font-size:22px;font-weight:800">' + (S.q.ty === 'num' ? '<div class="kicker">¿Cuánto cuesta?</div>' : '') + esc(S.q.t) + '</div><div class="ring" style="margin:6px auto;width:96px;height:96px"><b id="cd" style="font-size:40px;color:var(--brand)">' + Math.ceil((S.left || 0) / 1000) + '</b></div><p class="center mute">Prepárate…</p>');
+        shell(qlabel + '<div class="card center hf" style="font-size:22px;font-weight:800">' + (S.q.ty === 'num' ? '<div class="kicker">¿Cuánto cuesta?</div>' : '') + esc(S.q.t) + '</div><div id="pimg" class="pimg" hidden></div><div class="ring" style="margin:6px auto;width:96px;height:96px"><b id="cd" style="font-size:40px;color:var(--brand)">' + Math.ceil((S.left || 0) / 1000) + '</b></div><p class="center mute">Prepárate…</p>');
         return countdown();
       case 'question':
         if (S.q.ty === 'num') {
           if (myAns) return shell(qlabel + '<div class="res none"><div class="mute">Tu respuesta</div><div class="big" style="font-size:38px;color:var(--brand);margin:4px 0 10px">' + money(myAns.a, S.q.u) + '</div><div class="hf" style="font-size:20px;font-weight:800">' + (myAns.acked ? '✓ Respuesta recibida' : 'Enviando…') + '</div><p class="mute" style="margin:6px 0 0">Espera a que termine el tiempo.</p></div>');
           shell('<div class="row" style="justify-content:space-between">' + qlabel + '<span class="pill" style="background:var(--brand);color:var(--on)" id="cd">' + Math.ceil((S.left || 0) / 1000) + ' s</span></div>' +
-            '<div class="card center"><div class="kicker">¿Cuánto cuesta?</div><div class="hf" style="font-size:20px;font-weight:700;line-height:1.25">' + esc(S.q.t) + '</div></div>' +
+            '<div class="card center"><div class="kicker">¿Cuánto cuesta?</div><div class="hf" style="font-size:20px;font-weight:700;line-height:1.25">' + esc(S.q.t) + '</div></div><div id="pimg" class="pimg" hidden></div>' +
             '<form id="nf" style="display:grid;gap:12px;margin:0"><label class="numin"><span>' + (!S.q.u || S.q.u === 'COP' ? '$' : esc(S.q.u)) + '</span><input id="nv" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Tu respuesta"></label>' +
             '<button class="pri" type="submit" id="nsend" style="padding:16px;font-size:19px" disabled>Enviar respuesta</button></form><p class="center mute" style="font-size:13px;margin:0">Solo puedes enviar una respuesta.</p>');
           const inp = document.getElementById('nv'), btn = document.getElementById('nsend');
@@ -930,7 +980,7 @@ function playerMain() {
           return countdown();
         }
         if (myAns) return shell(qlabel + '<div class="res none"><div class="ab c' + myAns.a + '" style="min-height:90px;margin:0 auto 14px;max-width:160px">' + SHAPES[myAns.a] + '</div><div class="hf" style="font-size:22px;font-weight:800">' + (myAns.acked ? '✓ Respuesta recibida' : 'Enviando…') + '</div><p class="mute" style="margin:6px 0 0">Espera a que termine el tiempo.</p></div>');
-        shell('<div class="row" style="justify-content:space-between">' + qlabel + '<span class="pill" style="background:var(--brand);color:var(--on)" id="cd">' + Math.ceil((S.left || 0) / 1000) + ' s</span></div><div style="font-weight:600;text-align:center">' + esc(S.q.t) + '</div>' +
+        shell('<div class="row" style="justify-content:space-between">' + qlabel + '<span class="pill" style="background:var(--brand);color:var(--on)" id="cd">' + Math.ceil((S.left || 0) / 1000) + ' s</span></div><div style="font-weight:600;text-align:center">' + esc(S.q.t) + '</div><div id="pimg" class="pimg" hidden></div>' +
           '<div class="abtns' + (S.q.o.length === 2 ? ' two' : '') + '">' + S.q.o.map((o, k) => '<button class="ab c' + k + '" data-a="' + k + '">' + SHAPES[k] + '<span>' + esc(o) + '</span></button>').join('') + '</div>');
         app.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => answer(+b.dataset.a)));
         return countdown();

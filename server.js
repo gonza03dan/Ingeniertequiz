@@ -8,8 +8,8 @@ const path = require('path');
 
 const PORT = process.env.PORT || 3000;
 const INDEX_PATH = path.join(__dirname, 'index.html');
-const TOPIC_RE = /^quizvivo26\/\d{6}\/(state|join|ans|brand|p\/[a-z0-9]{1,40})$/;
-const MAX_BODY = 200000;
+const TOPIC_RE = /^quizvivo26\/\d{6}\/(state|join|ans|brand|img|p\/[a-z0-9]{1,40})$/;
+const MAX_BODY = 400000;
 const RETAIN_HOURS = 12;
 
 const retained = new Map(); // tema -> {p, at}
