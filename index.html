@@ -368,12 +368,12 @@ function toast(msg) {
 /* ======================================================= HOST */
 const NQ = (text, value, lo, hi, img) => ({type: 'num', text, value, lo, hi, unit: 'COP', time: 30, options: ['', '', '', ''], correct: 0, img: img || ''});
 const SAMPLE = [
-  NQ('1 hora de una parranda vallenata con 4 integrantes, contratada para un viernes en la noche en Bogotá', 500000, 450000, 550000, '/fotos/parranda.jpg'),
-  NQ('Una lustrada sencilla de zapatos en el centro de Bogotá', 5000, 2500, 10000, '/fotos/lustrada.jpg'),
-  NQ('Una empanada de 32 cm', 22000, 15000, 30000, '/fotos/empanada.jpg'),
-  NQ('Paquete de velitas tradicional x 12 unidades', 10000, 5000, 15000, '/fotos/velas.jpg'),
-  NQ('Pollo asado de barrio en Bogotá', 40000, 35000, 45000, '/fotos/pollo.jpg'),
-  NQ('Un trayecto de 1,5 km en bicitaxi en Bogotá', 3000, 1500, 4500, '/fotos/bicitaxi.jpg')
+  NQ('1 hora de una parranda vallenata con 4 integrantes, contratada para un viernes en la noche en Bogotá', 500000, 450000, 550000, '/fotos/Diomedes.jpg'),
+  NQ('Una lustrada sencilla de zapatos en el centro de Bogotá', 5000, 2500, 10000, '/fotos/LUSTRADA.jpg'),
+  NQ('Una empanada de 32 cm', 22000, 15000, 30000, '/fotos/Empanada.jpg'),
+  NQ('Paquete de velitas tradicional x 12 unidades', 10000, 5000, 15000, '/fotos/Velas.jpg'),
+  NQ('Pollo asado de barrio en Bogotá', 40000, 35000, 45000, '/fotos/Pollo.jpg'),
+  NQ('Un trayecto de 1,5 km en bicitaxi en Bogotá', 3000, 1500, 4500, '/fotos/Bicitaxi.jpg')
 ];
 const isNum = q => q && q.type === 'num';
 
@@ -382,7 +382,8 @@ async function hostMain() {
   const savedDraft = await IDB.get(DRAFT_KEY), savedGame = await IDB.get('qv-game');
   let draft = savedDraft || LS.get(DRAFT_KEY, null) || {title: 'Ingeniarte', broker: 0, custom: '', questions: JSON.parse(JSON.stringify(SAMPLE))};
   draft.brand = Object.assign({}, DEFAULT_BRAND, draft.brand || {});
-  for (const q of draft.questions) { if (q.img === undefined) { const m = SAMPLE.find(x => x.text === q.text); q.img = m ? m.img : ''; } }
+  const FOTO_FIX = {'/fotos/parranda.jpg': '/fotos/Diomedes.jpg', '/fotos/lustrada.jpg': '/fotos/LUSTRADA.jpg', '/fotos/empanada.jpg': '/fotos/Empanada.jpg', '/fotos/velas.jpg': '/fotos/Velas.jpg', '/fotos/pollo.jpg': '/fotos/Pollo.jpg', '/fotos/bicitaxi.jpg': '/fotos/Bicitaxi.jpg'};
+  for (const q of draft.questions) { if (FOTO_FIX[q.img]) q.img = FOTO_FIX[q.img]; if (q.img === undefined) { const m = SAMPLE.find(x => x.text === q.text); q.img = m ? m.img : ''; } }
   let H = savedGame || LS.get('qv-game', null);
   if (H && Date.now() - (H.created || 0) > 12 * 3600e3) H = null;
   if (H && !H.brand) H.brand = Object.assign({}, DEFAULT_BRAND);
