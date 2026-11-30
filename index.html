@@ -267,8 +267,8 @@ async function persist(k, v) {
 }
 const fmt = n => Number(n || 0).toLocaleString('es-CO');
 const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
-const isImg = s => typeof s === 'string' && (/^\/fotos\/[a-z0-9_-]{1,60}\.(jpe?g|png|webp)$/i.test(s) || (/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 300000));
-const isLogo = s => typeof s === 'string' && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 120000;
+const isImg = s => typeof s === 'string' && (/^\/blob\/[a-f0-9]{20}\.(jpg|png|webp)$/.test(s) || /^\/fotos\/[a-z0-9_-]{1,60}\.(jpe?g|png|webp)$/i.test(s) || (/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 300000));
+const isLogo = s => typeof s === 'string' && (/^\/blob\/[a-f0-9]{20}\.(jpg|png|webp)$/.test(s) || (/^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 120000));
 
 function onColor(hex) {
   const n = parseInt(hex.slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
@@ -408,6 +408,7 @@ async function hostMain() {
   const prevSaved = draft.savedAt ? new Date(draft.savedAt) : null;
   if (H && Date.now() - (H.created || 0) > 12 * 3600e3) H = null;
   if (H && !H.brand) H.brand = Object.assign({}, DEFAULT_BRAND);
+  let lobbyT = null;
   let bus = null, tickT = null, pushT = null, lastPush = 0, autoRevealT = null, shownChips = new Set();
   applyBrand(H ? H.brand : draft.brand);
 
@@ -438,7 +439,24 @@ async function hostMain() {
     if (H.bIdx === 'c') u += '&bu=' + encodeURIComponent(H.broker); else if (H.bIdx) u += '&b=' + H.bIdx;
     return u;
   };
-  const brandMsg = () => ({title: H.title, sub: H.brand.sub || '', color: H.brand.color, color2: H.brand.color2, logo: isLogo(H.brand.logo) ? H.brand.logo : ''});
+  /* Fotos y logo subidos en /host: se suben una vez al servidor y los celulares los descargan como archivo (con caché). */
+  const blobCache = new Map();
+  async function toBlobUrl(src) {
+    if (typeof src !== 'string' || !src.startsWith('data:')) return src;
+    if (blobCache.has(src)) return blobCache.get(src);
+    if (!(await hasServer())) return src;
+    try {
+      const r = await fetch('/api/blob', {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: src});
+      if (r.ok) { const j = await r.json(); if (j && /^\/blob\//.test(j.url)) { blobCache.set(src, j.url); return j.url; } }
+    } catch (e) {}
+    return src;
+  }
+  function preloadBlobs() { if (!H) return; H.questions.forEach(q => { if (q.img) toBlobUrl(q.img); }); }
+  async function pushBrand() {
+    if (!H) return;
+    const logo = isLogo(H.brand.logo) ? await toBlobUrl(H.brand.logo) : '';
+    pub(bus, T('brand'), {title: H.title, sub: H.brand.sub || '', color: H.brand.color, color2: H.brand.color2, logo}, true);
+  }
 
   function publicState() {
     const q = H.qi >= 0 ? curQ() : null, now = Date.now();
@@ -453,21 +471,25 @@ async function hostMain() {
     if (q && (H.phase === 'reveal' || H.phase === 'board' || H.phase === 'end')) {
       if (isNum(q)) { s.c = q.value; } else { s.c = q.correct; s.cnt = counts(); }
     }
-    s.pl = ranking().map(([id, p], i) => {
-      const l = p.l && p.l.qi === H.qi ? p.l : null;
-      return [id, p.n, p.s, i + 1, l ? l.pts : 0, l ? (l.ok ? 1 : (l.a < 0 ? -1 : 0)) : -1, p.st, l ? l.rk || 0 : 0];
-    });
+    s.np = Object.keys(H.players).length;
+    // La lista completa (nombres y puntajes) solo viaja cuando los celulares la muestran: sala de espera y resultados.
+    if (H.phase === 'lobby' || H.phase === 'reveal' || H.phase === 'board' || H.phase === 'end') {
+      s.pl = ranking().map(([id, p], i) => {
+        const l = p.l && p.l.qi === H.qi ? p.l : null;
+        return [id, p.n, p.s, i + 1, l ? l.pts : 0, l ? (l.ok ? 1 : (l.a < 0 ? -1 : 0)) : -1, p.st, l ? l.rk || 0 : 0];
+      });
+    }
     return s;
   }
   function pushNow() { clearTimeout(pushT); pushT = null; lastPush = Date.now(); pub(bus, T('state'), publicState(), true); }
-  function pushSoon() { if (pushT) return; pushT = setTimeout(pushNow, 300); }
+  function pushSoon() { if (pushT) return; const n = Object.keys(H.players).length; pushT = setTimeout(pushNow, n > 40 ? 900 : n > 15 ? 500 : 300); }
   function counts() { const q = curQ(), c = q.options.map(() => 0); for (const a of Object.values(H.answers)) if (c[a.a] != null) c[a.a]++; return c; }
 
   async function connectHost() {
     setNet('wait');
     try {
       bus = await openBus(H.broker, [T('join'), T('ans')], onMsg);
-      bus.on('connect', () => { pub(bus, T('brand'), brandMsg(), true); pushImg(); pushNow(); });
+      bus.on('connect', () => { blobCache.clear(); pushNow(); pushBrand(); pushImg(); preloadBlobs(); });
     } catch (e) { setNet('err'); toast('No se pudo cargar la librería de conexión. Revisa tu internet.'); }
     clearInterval(tickT); tickT = setInterval(tick, 200);
   }
@@ -483,7 +505,8 @@ async function hostMain() {
         H.players[d.id] = {n: name, s: 0, st: 0, l: null, h: [], j: Date.now()};
       } else H.players[d.id].n = name;
       saveGame(); pushSoon();
-      if (H.phase === 'lobby') renderLobbyPlayers(); else updateCounts();
+      pub(bus, T('p/' + d.id), {joined: 1});
+      if (H.phase === 'lobby') { if (!lobbyT) lobbyT = setTimeout(() => { lobbyT = null; renderLobbyPlayers(); }, 250); } else updateCounts();
     } else if (t === T('ans')) {
       const p = H.players[d.id];
       if (!p) return;
@@ -521,11 +544,11 @@ async function hostMain() {
       const tot = curQ().time * 1000, left = tot - (now - H.qStart);
       setRing(left, tot);
       if (left <= 0) { closeAnswers(); return; }
-      if (now - lastPush > 3000) pushNow();
+      if (now - lastPush > 5000) pushNow();
     }
   }
 
-  function pushImg() { if (H && H.qi >= 0) { const q = curQ(); pub(bus, T('img'), {qi: H.qi, src: q && isImg(q.img) ? q.img : ''}, true); } }
+  async function pushImg() { if (H && H.qi >= 0) { const qi = H.qi, q = curQ(); const src = q && isImg(q.img) ? await toBlobUrl(q.img) : ''; if (H && H.qi === qi) pub(bus, T('img'), {qi, src}, true); } }
   function startQuestion(i) { H.qi = i; H.phase = 'ready'; H.readyAt = Date.now(); H.answers = {}; saveGame(); pushImg(); pushNow(); render(); }
   function beginAnswers() { H.phase = 'question'; H.qStart = Date.now(); H.answers = {}; saveGame(); pushNow(); render(); }
   function closeAnswers() {
@@ -910,7 +933,7 @@ async function hostMain() {
 
   app.addEventListener('click', e => {
     const kick = e.target.closest('[data-kick]');
-    if (kick) { const id = kick.dataset.kick; delete H.players[id]; H.banned.push(id); saveGame(); pushNow(); renderLobbyPlayers(); return; }
+    if (kick) { const id = kick.dataset.kick; delete H.players[id]; H.banned.push(id); pub(bus, T('p/' + id), {kicked: 1}); saveGame(); pushNow(); renderLobbyPlayers(); return; }
     const b = e.target.closest('[data-act]'); if (!b) return;
     const act = b.dataset.act, card = b.closest('.qcard'), i = card ? +card.dataset.i : -1;
     switch (act) {
@@ -967,7 +990,8 @@ function playerMain() {
   applyBrand(B);
 
   const T = k => ROOT + me.pin + '/' + k;
-  const inRoom = () => S && S.pl && S.pl.find(p => p[0] === me.id);
+  let joined = false, kicked = false;
+  const inRoom = () => (S && S.pl && S.pl.find(p => p[0] === me.id)) || (joined ? [me.id, me.name, 0, 0, 0, -1, 0, 0] : null);
 
   function shell(body, sub) {
     const mine = S && me ? inRoom() : null;
@@ -1001,7 +1025,7 @@ function playerMain() {
   function sendJoin() { pub(bus, T('join'), {id: me.id, name: me.name}); }
 
   async function connect() {
-    joining = true; S = null; gotState = false; celebrated = false;
+    joining = true; joined = false; kicked = false; S = null; gotState = false; celebrated = false;
     shell('<div class="spin"></div><p class="center">Buscando la sala ' + esc(me.pin) + '…</p>');
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
     if (bus) { try { bus.end(true); } catch (e) {} }
@@ -1032,13 +1056,21 @@ function playerMain() {
       LS.set('qv-brand', B); applyBrand(B); lastKey = ''; if (S) render();
     } else if (t === T('state')) {
       gotState = true;
+      if (kicked) return;
       if (!d) { S = null; clearInterval(joinT); shell('<div class="big center" style="font-size:32px">La sala se cerró</div><p class="center mute">Gracias por participar.</p>', '<div style="padding:16px"><button style="width:100%" id="again">Entrar a otra sala</button></div>'); document.getElementById('again').onclick = () => renderJoin(); return; }
       if (typeof d !== 'object' || !d.ph) return;
+      if (!d.pl && S && S.pl) d.pl = S.pl; // durante la pregunta no viaja la lista: se conserva la anterior
       S = d;
+      if (S.pl && S.pl.some(p => p[0] === me.id)) joined = true;
       if (S.ph === 'question' || S.ph === 'ready') deadline = performance.now() + (S.left || 0);
       if (!myAns) { const sv = LS.get('qv-ans', null); if (sv && sv.pin === me.pin && sv.qi === S.qi) myAns = sv; }
       if (myAns && myAns.qi !== S.qi) myAns = null;
       render();
+    } else if (t === T('p/' + me.id) && d && d.kicked) {
+      joined = false; kicked = true; clearInterval(joinT); S = null;
+      shell('<div class="res none"><div class="big" style="font-size:28px">Saliste de la sala</div><p class="mute" style="margin:8px 0 0">El anfitrión te sacó de esta partida.</p></div>');
+    } else if (t === T('p/' + me.id) && d && d.joined) {
+      if (!joined) { joined = true; lastKey = ''; if (S) render(); }
     } else if (t === T('p/' + me.id) && d && Number.isInteger(d.qi)) {
       if (S && d.qi === S.qi) { myAns = {pin: me.pin, qi: d.qi, a: d.a, acked: true}; LS.set('qv-ans', myAns); clearInterval(resendT); render(); }
     }
@@ -1076,7 +1108,7 @@ function playerMain() {
     const changed = key !== lastKey;
     lastKey = key;
     clearInterval(cdT);
-    const total = S.pl.length;
+    const total = S.np || (S.pl ? S.pl.length : 0);
     if (!mine) {
       if (S.ph === 'end') { shell('<div class="big center" style="font-size:30px">Esta partida ya terminó</div>', '<div style="padding:16px"><button style="width:100%" id="again">Entrar a otra sala</button></div>'); document.getElementById('again').onclick = () => renderJoin(); return; }
       return shell('<div class="spin"></div><p class="center">Entrando a la sala…</p><p class="center mute" style="font-size:14px">Si tarda mucho, puede que el anfitrión te haya sacado de la sala.</p>');
