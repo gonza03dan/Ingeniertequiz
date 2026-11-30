@@ -229,9 +229,35 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch (e) {} }
 };
+/* Almacenamiento grande del navegador (IndexedDB) para el quiz con fotos */
+const IDB = {
+  p: null,
+  open() {
+    return this.p || (this.p = new Promise(res => {
+      try { const r = indexedDB.open('quizvivo', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null); }
+      catch (e) { res(null); }
+    }));
+  },
+  async get(k) {
+    const db = await this.open(); if (!db) return undefined;
+    return new Promise(res => { try { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); } catch (e) { res(undefined); } });
+  },
+  async set(k, v) {
+    const db = await this.open(); if (!db) return false;
+    return new Promise(res => { try { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => res(false); } catch (e) { res(false); } });
+  },
+  async del(k) {
+    const db = await this.open(); if (!db) return;
+    try { db.transaction('kv', 'readwrite').objectStore('kv').delete(k); } catch (e) {}
+  }
+};
+async function persist(k, v) {
+  if (await IDB.set(k, v)) { LS.del(k); return true; }
+  return LS.set(k, v);
+}
 const fmt = n => Number(n || 0).toLocaleString('es-CO');
 const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
-const isImg = s => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 300000;
+const isImg = s => typeof s === 'string' && (/^\/fotos\/[a-z0-9_-]{1,60}\.(jpe?g|png|webp)$/i.test(s) || (/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 300000));
 const isLogo = s => typeof s === 'string' && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(s) && s.length < 120000;
 
 function onColor(hex) {
@@ -340,29 +366,35 @@ function toast(msg) {
 }
 
 /* ======================================================= HOST */
-const NQ = (text, value, lo, hi) => ({type: 'num', text, value, lo, hi, unit: 'COP', time: 30, options: ['', '', '', ''], correct: 0});
+const NQ = (text, value, lo, hi, img) => ({type: 'num', text, value, lo, hi, unit: 'COP', time: 30, options: ['', '', '', ''], correct: 0, img: img || ''});
 const SAMPLE = [
-  NQ('1 hora de una parranda vallenata con 4 integrantes, contratada para un viernes en la noche en Bogotá', 500000, 450000, 550000),
-  NQ('Una lustrada sencilla de zapatos en el centro de Bogotá', 5000, 2500, 10000),
-  NQ('Una empanada de 32 cm', 22000, 15000, 30000),
-  NQ('Paquete de velitas tradicional x 12 unidades', 10000, 5000, 15000),
-  NQ('Pollo asado de barrio en Bogotá', 40000, 35000, 45000),
-  NQ('Un trayecto de 1,5 km en bicitaxi en Bogotá', 3000, 1500, 4500)
+  NQ('1 hora de una parranda vallenata con 4 integrantes, contratada para un viernes en la noche en Bogotá', 500000, 450000, 550000, '/fotos/parranda.jpg'),
+  NQ('Una lustrada sencilla de zapatos en el centro de Bogotá', 5000, 2500, 10000, '/fotos/lustrada.jpg'),
+  NQ('Una empanada de 32 cm', 22000, 15000, 30000, '/fotos/empanada.jpg'),
+  NQ('Paquete de velitas tradicional x 12 unidades', 10000, 5000, 15000, '/fotos/velas.jpg'),
+  NQ('Pollo asado de barrio en Bogotá', 40000, 35000, 45000, '/fotos/pollo.jpg'),
+  NQ('Un trayecto de 1,5 km en bicitaxi en Bogotá', 3000, 1500, 4500, '/fotos/bicitaxi.jpg')
 ];
 const isNum = q => q && q.type === 'num';
 
-function hostMain() {
-  let draft = LS.get(DRAFT_KEY, null) || {title: 'Ingeniarte', broker: 0, custom: '', questions: JSON.parse(JSON.stringify(SAMPLE))};
+async function hostMain() {
+  app.innerHTML = '<div class="wrap"><div class="spin" style="margin-top:20vh"></div></div>';
+  const savedDraft = await IDB.get(DRAFT_KEY), savedGame = await IDB.get('qv-game');
+  let draft = savedDraft || LS.get(DRAFT_KEY, null) || {title: 'Ingeniarte', broker: 0, custom: '', questions: JSON.parse(JSON.stringify(SAMPLE))};
   draft.brand = Object.assign({}, DEFAULT_BRAND, draft.brand || {});
-  let H = LS.get('qv-game', null);
+  for (const q of draft.questions) { if (q.img === undefined) { const m = SAMPLE.find(x => x.text === q.text); q.img = m ? m.img : ''; } }
+  let H = savedGame || LS.get('qv-game', null);
   if (H && Date.now() - (H.created || 0) > 12 * 3600e3) H = null;
   if (H && !H.brand) H.brand = Object.assign({}, DEFAULT_BRAND);
   let bus = null, tickT = null, pushT = null, lastPush = 0, autoRevealT = null, shownChips = new Set();
   applyBrand(H ? H.brand : draft.brand);
 
   const T = k => ROOT + H.pin + '/' + k;
-  const saveDraft = () => { if (!LS.set(DRAFT_KEY, draft)) toast('No se pudo guardar: las fotos ocupan demasiado espacio. Quita alguna o usa fotos más livianas.'); };
-  const saveGame = () => H && LS.set('qv-game', H);
+  let draftT = null, gameT = null;
+  const saveDraftNow = async () => { clearTimeout(draftT); draftT = null; if (!(await persist(DRAFT_KEY, draft))) toast('No se pudo guardar el quiz en este navegador. Descarga una copia en Opciones avanzadas para no perder los cambios.'); };
+  const saveDraft = () => { clearTimeout(draftT); draftT = setTimeout(saveDraftNow, 400); };
+  const saveGame = () => { if (!H) return; clearTimeout(gameT); gameT = setTimeout(() => { if (H) persist('qv-game', H); }, 250); };
+  addEventListener('pagehide', () => { if (draftT) saveDraftNow(); });
   const brokerUrl = () => draft.broker === 'c' ? draft.custom.trim() : (BROKERS[draft.broker] || BROKERS[0]).u;
   const curQ = () => H.questions[H.qi];
   const players = () => Object.entries(H.players);
@@ -493,7 +525,7 @@ function hostMain() {
   function finishNow() { if (H.phase === 'question') reveal(); H.phase = 'end'; saveGame(); pushNow(); render(); }
   function newGame() {
     if (bus && H) { pub(bus, T('state'), null, true); pub(bus, T('brand'), null, true); pub(bus, T('img'), null, true); const b = bus; setTimeout(() => b.end(true), 800); }
-    bus = null; clearInterval(tickT); H = null; shownChips = new Set(); LS.del('qv-game'); applyBrand(draft.brand); render();
+    bus = null; clearInterval(tickT); H = null; shownChips = new Set(); LS.del('qv-game'); IDB.del('qv-game'); clearTimeout(gameT); applyBrand(draft.brand); render();
   }
 
   function validate() {
@@ -645,6 +677,8 @@ function hostMain() {
       '<details><summary>Importar / exportar preguntas como texto (para pegar desde Excel)</summary>' +
       '<p class="mute" style="font-size:14px">Una pregunta por línea: <code>Situación | =respuesta | mínimo | máximo | segundos</code> para preguntas de valor (ej. <code>Pollo asado | =40000 | 35000 | 45000 | 30</code>), o <code>Pregunta | opción | opción correcta* | opción | segundos</code> para opción múltiple. También acepta columnas separadas por tabulación copiadas desde Excel.</p>' +
       '<textarea id="bulk" rows="7">' + esc(toText()) + '</textarea><div class="row" style="margin-top:10px"><button data-act="copyBulk">Copiar</button><button data-act="loadBulk">Reemplazar preguntas con este texto</button><button data-act="sample">Restaurar preguntas de Ingeniarte</button></div></details>' +
+      '<details style="margin-top:8px" open><summary>Copia de seguridad (con fotos y logo)</summary><p class="mute" style="font-size:14px">Descarga el quiz completo en un archivo para guardarlo o pasarlo a otro computador. Luego cárgalo con el otro botón.</p>' +
+      '<div class="row"><button data-act="export">⬇ Descargar copia del quiz</button><button data-act="import">⬆ Cargar copia</button><input type="file" id="importfile" accept=".json,application/json" hidden></div></details>' +
       '<details style="margin-top:8px"><summary>Servidor en tiempo real</summary><div style="display:grid;gap:10px;margin-top:8px"><select id="broker">' + bOpts + '</select>' +
       '<input id="custom" placeholder="wss://tu-servidor:8884/mqtt" value="' + esc(draft.custom) + '"' + (draft.broker === 'c' ? '' : ' hidden') + '>' +
       '<span class="mute" style="font-size:13px">Si un servidor falla en el ensayo, cambia al otro.</span></div></details></div></section>' +
@@ -683,6 +717,23 @@ function hostMain() {
     on('col1t', 'input', e => setCol('color', e.target.value.trim(), 'txt'));
     on('col2t', 'input', e => setCol('color2', e.target.value.trim(), 'txt'));
     on('logofile', 'change', e => readLogo(e.target.files[0]));
+    on('importfile', 'change', e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        let d; try { d = JSON.parse(rd.result); } catch (er) { toast('Ese archivo no es una copia válida del quiz.'); return; }
+        if (!d || !Array.isArray(d.questions) || !d.questions.length) { toast('Ese archivo no tiene preguntas.'); return; }
+        const qs = d.questions.filter(q => q && typeof q.text === 'string').map(q => Object.assign(NQ('', null, null, null), q, {
+          options: Array.isArray(q.options) ? q.options.slice(0, 4).map(o => String(o || '')) : ['', '', '', ''],
+          img: isImg(q.img) ? q.img : '', time: [5, 10, 15, 20, 30, 45, 60, 90, 120].includes(q.time) ? q.time : 30}));
+        qs.forEach(q => { while (q.options.length < 4) q.options.push(''); });
+        const b = d.brand || {};
+        draft = {title: String(d.title || 'Ingeniarte').slice(0, 60), broker: draft.broker, custom: draft.custom, questions: qs,
+          brand: {color: isHex(b.color) ? b.color : DEFAULT_BRAND.color, color2: isHex(b.color2) ? b.color2 : DEFAULT_BRAND.color2, logo: isLogo(b.logo) ? b.logo : '', sub: String(b.sub || '').slice(0, 70)}};
+        applyBrand(draft.brand); saveDraftNow(); renderSetup(); toast('Copia cargada: ' + qs.length + ' preguntas.');
+      };
+      rd.readAsText(f);
+    });
     on('qimgfile', 'change', e => { const i = imgTarget, f = e.target.files[0]; e.target.value = ''; if (f && draft.questions[i]) readPhoto(f, src => { draft.questions[i].img = src; saveDraft(); renderSetup(); }); });
     on('broker', 'change', e => { draft.broker = e.target.value === 'c' ? 'c' : +e.target.value; saveDraft(); document.getElementById('custom').hidden = draft.broker !== 'c'; });
     on('custom', 'input', e => { draft.custom = e.target.value; saveDraft(); });
@@ -821,6 +872,14 @@ function hostMain() {
       case 'up': { const q = draft.questions.splice(i, 1)[0]; draft.questions.splice(i - 1, 0, q); saveDraft(); renderSetup(); break; }
       case 'logo': document.getElementById('logofile').click(); break;
       case 'nologo': draft.brand.logo = ''; saveDraft(); renderSetup(); break;
+      case 'export': {
+        saveDraftNow();
+        const blob = new Blob([JSON.stringify({v: 1, title: draft.title, brand: draft.brand, questions: draft.questions})], {type: 'application/json'});
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+        a.download = (draft.title || 'quiz').replace(/[^a-z0-9áéíóúñ _-]/gi, '').trim().replace(/\s+/g, '-') + '-copia.json';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); break;
+      }
+      case 'import': document.getElementById('importfile').click(); break;
       case 'qimg': imgTarget = i; document.getElementById('qimgfile').click(); break;
       case 'noqimg': draft.questions[i].img = ''; saveDraft(); renderSetup(); break;
       case 'copyBulk': copy(document.getElementById('bulk').value); break;

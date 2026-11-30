@@ -86,6 +86,15 @@ http.createServer((req, res) => {
   if (p === '/api/sub' && req.method === 'GET') return subscribe(req, res, url);
   if (p === '/api/pub' && req.method === 'POST') return publish(req, res);
   if (p === '/' || p === '/index.html' || p === '/host' || p === '/lider') return serveIndex(res);
+  const foto = /^\/fotos\/([a-z0-9_-]{1,60})\.(jpe?g|png|webp)$/i.exec(p);
+  if (foto) {
+    const type = {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp'}[foto[2].toLowerCase()];
+    return fs.readFile(path.join(__dirname, 'fotos', foto[1] + '.' + foto[2]), (err, buf) => {
+      if (err) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, {'Content-Type': type, 'Cache-Control': 'public, max-age=86400'});
+      res.end(buf);
+    });
+  }
   res.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8'});
   res.end('No encontrado');
 }).listen(PORT, () => console.log('Quiz en vivo escuchando en el puerto ' + PORT));
