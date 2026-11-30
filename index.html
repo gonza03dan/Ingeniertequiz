@@ -496,7 +496,7 @@ async function hostMain() {
       saveGame();
       pub(bus, T('p/' + d.id), {qi: H.qi, a: d.a});
       updateCounts(); pushSoon();
-      if (Object.keys(H.answers).length >= Object.keys(H.players).length && !autoRevealT) autoRevealT = setTimeout(() => { autoRevealT = null; reveal(); }, 800);
+      if (Object.keys(H.answers).length >= Object.keys(H.players).length && !autoRevealT) autoRevealT = setTimeout(() => { autoRevealT = null; closeAnswers(); }, 800);
     }
   }
 
@@ -517,7 +517,7 @@ async function hostMain() {
     if (H.phase === 'question') {
       const tot = curQ().time * 1000, left = tot - (now - H.qStart);
       setRing(left, tot);
-      if (left <= 0) { reveal(); return; }
+      if (left <= 0) { closeAnswers(); return; }
       if (now - lastPush > 3000) pushNow();
     }
   }
@@ -525,8 +525,13 @@ async function hostMain() {
   function pushImg() { if (H && H.qi >= 0) { const q = curQ(); pub(bus, T('img'), {qi: H.qi, src: q && isImg(q.img) ? q.img : ''}, true); } }
   function startQuestion(i) { H.qi = i; H.phase = 'ready'; H.readyAt = Date.now(); H.answers = {}; saveGame(); pushImg(); pushNow(); render(); }
   function beginAnswers() { H.phase = 'question'; H.qStart = Date.now(); H.answers = {}; saveGame(); pushNow(); render(); }
-  function reveal() {
+  function closeAnswers() {
     if (H.phase !== 'question') return;
+    clearTimeout(autoRevealT); autoRevealT = null;
+    H.phase = 'closed'; saveGame(); pushNow(); render();
+  }
+  function reveal() {
+    if (H.phase !== 'question' && H.phase !== 'closed') return;
     clearTimeout(autoRevealT); autoRevealT = null;
     const q = curQ(), N = maxPts();
     // Puntaje por posición: el más cercano gana N (participantes al empezar), el siguiente N-1... mínimo 1. Empates: mismos puntos.
@@ -554,7 +559,7 @@ async function hostMain() {
     if (H.qi + 1 < H.questions.length) startQuestion(H.qi + 1);
     else { H.phase = 'end'; saveGame(); pushNow(); render(); }
   }
-  function finishNow() { if (H.phase === 'question') reveal(); H.phase = 'end'; saveGame(); pushNow(); render(); }
+  function finishNow() { if (H.phase === 'question' || H.phase === 'closed') reveal(); H.phase = 'end'; saveGame(); pushNow(); render(); }
   function newGame() {
     if (bus && H) { pub(bus, T('state'), null, true); pub(bus, T('brand'), null, true); pub(bus, T('img'), null, true); const b = bus; setTimeout(() => b.end(true), 800); }
     bus = null; clearInterval(tickT); H = null; shownChips = new Set(); LS.del('qv-game'); IDB.del('qv-game'); clearTimeout(gameT); applyBrand(draft.brand); render();
@@ -662,7 +667,7 @@ async function hostMain() {
   }
   function render() {
     if (!H) return renderSetup();
-    ({lobby: renderLobby, ready: renderQuestion, question: renderQuestion, reveal: renderQuestion, board: renderBoard, end: renderEnd})[H.phase]();
+    ({lobby: renderLobby, ready: renderQuestion, question: renderQuestion, closed: renderQuestion, reveal: renderQuestion, board: renderBoard, end: renderEnd})[H.phase]();
     setNet(netState);
   }
 
@@ -839,12 +844,15 @@ async function hostMain() {
       if (ph === 'reveal') mid = numReveal(q);
       else mid = '<div class="qmid">' + ring +
         (ph === 'ready' ? '<div class="big grow center" style="font-size:clamp(24px,3vw,36px);color:var(--brand)">¡Prepárate!</div><span style="width:118px"></span>'
+          : ph === 'closed' ? '<div class="guess grow"><span>⏱ ¡Tiempo!</span><small>' + Object.keys(H.answers).length + ' de ' + Object.keys(H.players).length + ' respondieron. Oprime Revelar resultado cuando quieras.</small></div>'
           : '<div class="guess grow"><span>$ ?</span><small>Escribe tu valor en el celular</small></div><div class="count"><b id="na">' + Object.keys(H.answers).length + '</b><span class="mute">de <span id="np">' + Object.keys(H.players).length + '</span> respuestas</span></div>') + '</div>' +
-        (ph === 'question' ? '<div class="row" style="justify-content:flex-end"><button data-act="reveal">Cerrar respuestas</button></div>' : '');
+        (ph === 'question' ? '<div class="row" style="justify-content:flex-end"><button data-act="close">Cerrar respuestas</button></div>' : '') +
+        (ph === 'closed' ? '<div class="row" style="justify-content:flex-end"><button class="pri" data-act="reveal" style="padding:14px 28px;font-size:18px">Revelar resultado →</button></div>' : '');
       app.innerHTML = header('<span class="pill">Situación ' + (H.qi + 1) + ' de ' + H.questions.length + '</span><button class="onbrand" data-act="finish">Terminar</button>') +
         '<div class="wrap' + (ph !== 'reveal' && isImg(q.img) ? ' withimg' : '') + '">' + prog + '<div class="qtext"><div class="kicker">¿Cuánto cuesta?</div>' + esc(q.text) + '</div>' + (ph !== 'reveal' && isImg(q.img) ? '<div class="qimg"><img alt="" src="' + q.img + '"></div>' : '') + mid + '</div>';
       if (ph === 'ready') setRing(READY_MS - (Date.now() - H.readyAt), READY_MS);
       if (ph === 'question') setRing(q.time * 1000 - (Date.now() - H.qStart), q.time * 1000);
+      if (ph === 'closed') setRing(0, 1);
       return;
     }
     const cnt = ph === 'reveal' ? counts() : null;
@@ -860,12 +868,13 @@ async function hostMain() {
     } else {
       mid = '<div class="qmid">' + ring +
         (ph === 'ready' ? '<div class="big grow center" style="font-size:clamp(24px,3vw,36px);color:var(--brand)">¡Prepárate!</div><span style="width:118px"></span>'
-          : '<div class="count"><b id="na">' + Object.keys(H.answers).length + '</b><span class="mute">de <span id="np">' + Object.keys(H.players).length + '</span> respuestas</span></div><button data-act="reveal">Cerrar respuestas</button>') + '</div>';
+          : '<div class="count"><b id="na">' + Object.keys(H.answers).length + '</b><span class="mute">de <span id="np">' + Object.keys(H.players).length + '</span> respuestas</span></div>' + (ph === 'closed' ? '<button class="pri" data-act="reveal">Revelar resultado →</button>' : '<button data-act="close">Cerrar respuestas</button>')) + '</div>';
     }
     app.innerHTML = header('<span class="pill">Pregunta ' + (H.qi + 1) + ' de ' + H.questions.length + '</span><button class="onbrand" data-act="finish">Terminar</button>') +
       '<div class="wrap' + (ph !== 'reveal' && isImg(q.img) ? ' withimg' : '') + '">' + prog + '<div class="qtext">' + esc(q.text) + '</div>' + (ph !== 'reveal' && isImg(q.img) ? '<div class="qimg"><img alt="" src="' + q.img + '"></div>' : '') + mid + tiles + '</div>';
     if (ph === 'ready') setRing(READY_MS - (Date.now() - H.readyAt), READY_MS);
     if (ph === 'question') setRing(q.time * 1000 - (Date.now() - H.qStart), q.time * 1000);
+    if (ph === 'closed') setRing(0, 1);
   }
 
   function renderBoard() {
@@ -926,6 +935,7 @@ async function hostMain() {
       case 'copyUrl': copy(joinUrl()); break;
       case 'start': if (Object.keys(H.players).length) { H.N = Object.keys(H.players).length; startQuestion(0); } break;
       case 'reveal': reveal(); break;
+      case 'close': closeAnswers(); break;
       case 'next': next(); break;
       case 'finish': finishNow(); break;
       case 'new': newGame(); break;
@@ -1076,6 +1086,13 @@ function playerMain() {
       case 'ready':
         shell(qlabel + '<div class="card center hf" style="font-size:22px;font-weight:800">' + (S.q.ty === 'num' ? '<div class="kicker">¿Cuánto cuesta?</div>' : '') + esc(S.q.t) + '</div><div id="pimg" class="pimg" hidden></div><div class="ring" style="margin:6px auto;width:96px;height:96px"><b id="cd" style="font-size:40px;color:var(--brand)">' + Math.ceil((S.left || 0) / 1000) + '</b></div><p class="center mute">Prepárate…</p>');
         return countdown();
+      case 'closed': {
+        const v = myAns && myAns.qi === S.qi ? myAns.a : null;
+        const shown = v == null ? '' : S.q.ty === 'num' ? money(v, S.q.u) : (S.q.o ? S.q.o[v] : '');
+        return shell(qlabel + '<div class="res none"><div class="big" style="font-size:30px;color:var(--brand)">⏱ ¡Tiempo!</div>' +
+          (v != null ? '<div class="mute" style="margin-top:10px">Tu respuesta</div><div class="hf" style="font-size:30px;font-weight:800">' + esc(shown) + '</div><p class="mute" style="margin:8px 0 0">✓ Quedó registrada. Mira la pantalla: el resultado sale en un momento.</p>'
+            : '<p style="margin:10px 0 0">No alcanzaste a responder esta vez.</p><p class="mute" style="margin:6px 0 0">Mira la pantalla para ver el resultado.</p>') + '</div>');
+      }
       case 'question':
         if (S.q.ty === 'num') {
           if (myAns) return shell(qlabel + '<div class="res none"><div class="mute">Tu respuesta</div><div class="big" style="font-size:38px;color:var(--brand);margin:4px 0 10px">' + money(myAns.a, S.q.u) + '</div><div class="hf" style="font-size:20px;font-weight:800">' + (myAns.acked ? '✓ Respuesta recibida' : 'Enviando…') + '</div><p class="mute" style="margin:6px 0 0">Espera a que termine el tiempo.</p></div>');
