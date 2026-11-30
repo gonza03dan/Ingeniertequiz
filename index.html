@@ -389,9 +389,9 @@ const SAMPLE = [
 ];
 const SAMPLE_VERSION = 3;
 const isNum = q => q && q.type === 'num';
-// Calificación: 40 intervalos de 500/40 = 12,5. Puesto 1 = 500; puesto n = 500 − 12,5 × (n − 1), redondeado hacia arriba; desde el puesto 41, 0.
-const PTS_MAX = 500, PTS_STEPS = 40;
-const ptsFor = rk => rk >= 1 ? Math.max(0, Math.ceil(PTS_MAX - (PTS_MAX / PTS_STEPS) * (rk - 1))) : 0;
+// Calificación: el más cercano gana 40, el 2.º 39, el 3.º 38… hasta 1. Desde el puesto 40 en adelante, 1 punto. Sin respuesta, 0.
+const PTS_MAX = 40;
+const ptsFor = rk => rk >= 1 ? Math.max(1, PTS_MAX - (rk - 1)) : 0;
 
 async function hostMain() {
   app.innerHTML = '<div class="wrap"><div class="spin" style="margin-top:20vh"></div></div>';
@@ -647,6 +647,51 @@ async function hostMain() {
     }
     return out;
   }
+  /* ---------- Exportar preguntas ---------- */
+  const KAHOOT_TIMES = [5, 10, 20, 30, 60, 90, 120, 240];
+  const kahootTime = t => KAHOOT_TIMES.reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) ? b : a);
+  function nice(v) { if (v <= 0) return 0; const m = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) - 1)); return Math.round(v / m) * m; }
+  function kahootRow(q, i) {
+    if (!isNum(q)) {
+      const opts = q.options.map(o => String(o || '').trim()).filter(Boolean);
+      const correctTxt = String(q.options[q.correct] || '').trim();
+      return {q: q.text.trim(), a: opts.concat(['', '', '', '']).slice(0, 4), t: kahootTime(q.time), c: opts.indexOf(correctTxt) + 1};
+    }
+    const v = Number(q.value) || 0, set = new Set([v]), fakes = [];
+    for (const f of [0.5, 1.5, 0.75, 2, 0.6, 1.3, 2.5, 0.4]) { const x = nice(v * f); if (x > 0 && !set.has(x)) { set.add(x); fakes.push(x); } if (fakes.length === 3) break; }
+    while (fakes.length < 3) { const x = v + (fakes.length + 1) * Math.max(1, nice(v * 0.1)); if (!set.has(x)) { set.add(x); fakes.push(x); } }
+    const pos = (i * 7 + 1) % 4; // posición de la respuesta correcta, variada
+    const vals = fakes.slice(); vals.splice(pos, 0, v);
+    const qt = q.text.trim();
+    return {q: /^¿/.test(qt) ? qt : '¿Cuánto cuesta? ' + qt, a: vals.map(x => money(x, q.unit)), t: kahootTime(q.time), c: pos + 1};
+  }
+  function exportText() {
+    return draft.questions.map((q, i) => {
+      const k = kahootRow(q, i);
+      const head = (i + 1) + '. ' + k.q + (isNum(q) ? '\n   Respuesta correcta: ' + money(q.value, q.unit) : '') + '\n   Tiempo: ' + k.t + ' s';
+      return head + '\n   Opciones para Kahoot: ' + k.a.map((x, j) => x ? String.fromCharCode(65 + j) + ') ' + x : '').filter(Boolean).join('   ') + '\n   Correcta: ' + String.fromCharCode(64 + k.c) + ') ' + k.a[k.c - 1];
+    }).join('\n\n');
+  }
+  async function exportXlsx() {
+    const name = (draft.title || 'quiz').replace(/[^a-z0-9áéíóúñ _-]/gi, '').trim().replace(/\s+/g, '-') || 'quiz';
+    const prog = ['Situación / pregunta', 'Respuesta correcta', 'Unidad', 'Tiempo (s)', 'Tipo', 'Foto'];
+    const rows1 = draft.questions.map((q, i) => [q.text.trim(), isNum(q) ? q.value : String(q.options[q.correct] || ''), isNum(q) ? (q.unit || 'COP') : '', q.time, isNum(q) ? 'Escribir un valor' : 'Opción múltiple', q.img && !String(q.img).startsWith('data:') ? location.origin + q.img : (q.img ? 'subida en /host' : '')]);
+    const khead = ['Question - max 120 characters', 'Answer 1 - max 75 characters', 'Answer 2 - max 75 characters', 'Answer 3 - max 75 characters', 'Answer 4 - max 75 characters', 'Time limit (sec) – 5, 10, 20, 30, 60, 90, 120, or 240 secs', 'Correct answer(s) - choose at least one'];
+    const rows2 = draft.questions.map((q, i) => { const k = kahootRow(q, i); return [k.q.slice(0, 120), ...k.a.map(x => x.slice(0, 75)), k.t, k.c]; });
+    try {
+      if (!window.XLSX) await loadScript(['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js']);
+      const X = window.XLSX, wb = X.utils.book_new();
+      const s1 = X.utils.aoa_to_sheet([prog, ...rows1]); s1['!cols'] = [{wch: 70}, {wch: 18}, {wch: 8}, {wch: 10}, {wch: 18}, {wch: 45}];
+      const s2 = X.utils.aoa_to_sheet([khead, ...rows2]); s2['!cols'] = [{wch: 70}, {wch: 20}, {wch: 20}, {wch: 20}, {wch: 20}, {wch: 14}, {wch: 14}];
+      X.utils.book_append_sheet(wb, s2, 'Kahoot'); X.utils.book_append_sheet(wb, s1, 'Preguntas');
+      X.writeFile(wb, name + '-preguntas.xlsx');
+    } catch (e) {
+      const csv = [khead, ...rows2].map(r => r.map(c => { c = String(c); return /[",;\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(';')).join('\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'}));
+      a.download = name + '-kahoot.csv'; document.body.appendChild(a); a.click(); a.remove();
+      toast('No se pudo crear el Excel; se descargó un CSV que abre en Excel.');
+    }
+  }
   let imgTarget = -1;
   function readPhoto(file, done) {
     if (!file || !/^image\//.test(file.type)) { toast('Elige una imagen (JPG o PNG).'); return; }
@@ -707,7 +752,7 @@ async function hostMain() {
       ? '<div class="numrow"><label>Respuesta correcta<input data-f="value" inputmode="numeric" value="' + nv(q.value) + '" placeholder="500.000"></label>' +
 
         '<label>Unidad<input data-f="unit" maxlength="8" value="' + esc(q.unit || 'COP') + '"></label></div>' +
-        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. El más cercano gana 500 puntos, el 2.º 488, el 3.º 475… (12,5 menos por puesto, redondeado hacia arriba). Desde el puesto 41 o sin respuesta: 0.</div>'
+        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. El más cercano gana 40 puntos, el 2.º 39, el 3.º 38… y así hasta 1. Quien no responde: 0.</div>'
       : '<div class="opts">' + opts + '</div><div class="mute" style="font-size:13px;margin-top:6px">Marca el círculo de la opción correcta.</div>';
     return '<div class="qcard" data-i="' + i + '"><div class="qhead"><b>Pregunta ' + (i + 1) + '</b>' +
       '<select data-f="type" aria-label="Tipo"><option value="num"' + (isNum(q) ? ' selected' : '') + '>Escribir un valor</option><option value="mc"' + (isNum(q) ? '' : ' selected') + '>Opción múltiple</option></select>' +
@@ -739,6 +784,8 @@ async function hostMain() {
       '<details><summary>Importar / exportar preguntas como texto (para pegar desde Excel)</summary>' +
       '<p class="mute" style="font-size:14px">Una pregunta por línea: <code>Situación | =respuesta | segundos</code> para preguntas de valor (ej. <code>Pollo asado | =40000 | 30</code>), o <code>Pregunta | opción | opción correcta* | opción | segundos</code> para opción múltiple. También acepta columnas separadas por tabulación copiadas desde Excel.</p>' +
       '<textarea id="bulk" rows="7">' + esc(toText()) + '</textarea><div class="row" style="margin-top:10px"><button data-act="copyBulk">Copiar</button><button data-act="loadBulk">Reemplazar preguntas con este texto</button><button data-act="sample">Restaurar preguntas de Ingeniarte</button></div></details>' +
+      '<details style="margin-top:8px" open><summary>Exportar preguntas (para Kahoot u otras herramientas)</summary><p class="mute" style="font-size:14px">El Excel trae dos hojas: «Preguntas» con tus situaciones tal cual, y «Kahoot» con cada una convertida a opción múltiple (el precio correcto + 3 precios falsos creíbles), lista para copiar en la plantilla de importación de Kahoot.</p>' +
+      '<div class="row"><button data-act="exportXlsx">⬇ Descargar Excel para Kahoot</button><button data-act="copyQs">📋 Copiar preguntas como texto</button></div></details>' +
       '<details style="margin-top:8px" open><summary>Copia de seguridad (con fotos y logo)</summary><p class="mute" style="font-size:14px">Descarga el quiz completo en un archivo para guardarlo o pasarlo a otro computador. Luego cárgalo con el otro botón.</p>' +
       '<div class="row"><button data-act="export">⬇ Descargar copia del quiz</button><button data-act="import">⬆ Cargar copia</button><input type="file" id="importfile" accept=".json,application/json" hidden></div></details>' +
       '<details style="margin-top:8px"><summary>Servidor en tiempo real</summary><div style="display:grid;gap:10px;margin-top:8px"><select id="broker">' + bOpts + '</select>' +
@@ -951,6 +998,8 @@ async function hostMain() {
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); break;
       }
       case 'import': document.getElementById('importfile').click(); break;
+      case 'exportXlsx': exportXlsx(); break;
+      case 'copyQs': copy(exportText()); break;
       case 'saveNow': saveDraftNow().then(ok => { if (ok) toast('Guardado. La próxima vez que abras esta página en este navegador verás esta versión.'); }); break;
       case 'qimg': imgTarget = i; document.getElementById('qimgfile').click(); break;
       case 'noqimg': draft.questions[i].img = ''; saveDraft(); renderSetup(); break;
