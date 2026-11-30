@@ -68,6 +68,7 @@ label{font-weight:600;font-size:14px;color:var(--mute);display:grid;gap:6px}
 .c0{background:var(--c0)}.c1{background:var(--c1)}.c2{background:var(--c2)}.c3{background:var(--c3)}
 .shape{width:24px;height:24px;flex:none;fill:#fff}
 details>summary{cursor:pointer;font-weight:600;padding:4px 0}
+.savest{color:var(--ok);font-weight:600;font-size:14px}.savest.bad{color:var(--bad)}
 .sticky{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 30%);padding:22px 0 14px;z-index:2}
 /* lobby */
 .lobby{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;align-items:stretch}
@@ -392,6 +393,7 @@ async function hostMain() {
   const FOTO_FIX = {'/fotos/parranda.jpg': '/fotos/Diomedes.jpg', '/fotos/lustrada.jpg': '/fotos/LUSTRADA.jpg', '/fotos/empanada.jpg': '/fotos/Empanada.jpg', '/fotos/velas.jpg': '/fotos/Velas.jpg', '/fotos/pollo.jpg': '/fotos/Pollo.jpg', '/fotos/bicitaxi.jpg': '/fotos/Bicitaxi.jpg'};
   for (const q of draft.questions) { if (FOTO_FIX[q.img]) q.img = FOTO_FIX[q.img]; if (q.img === undefined) { const m = SAMPLE.find(x => x.text === q.text); q.img = m ? m.img : ''; } }
   let H = savedGame || LS.get('qv-game', null);
+  const prevSaved = draft.savedAt ? new Date(draft.savedAt) : null;
   if (H && Date.now() - (H.created || 0) > 12 * 3600e3) H = null;
   if (H && !H.brand) H.brand = Object.assign({}, DEFAULT_BRAND);
   let bus = null, tickT = null, pushT = null, lastPush = 0, autoRevealT = null, shownChips = new Set();
@@ -399,8 +401,20 @@ async function hostMain() {
 
   const T = k => ROOT + H.pin + '/' + k;
   let draftT = null, gameT = null;
-  const saveDraftNow = async () => { clearTimeout(draftT); draftT = null; if (!(await persist(DRAFT_KEY, draft))) toast('No se pudo guardar el quiz en este navegador. Descarga una copia en Opciones avanzadas para no perder los cambios.'); };
-  const saveDraft = () => { clearTimeout(draftT); draftT = setTimeout(saveDraftNow, 400); };
+  let lastSaved = prevSaved, saveFailed = false;
+  const hhmm = d => d.toLocaleTimeString('es-CO', {hour: 'numeric', minute: '2-digit'});
+  const saveLabel = () => saveFailed ? '⚠ No se pudo guardar en este navegador. Descarga una copia.' : draftT ? 'Guardando…' : lastSaved ? '✓ Guardado a las ' + hhmm(lastSaved) + ' en este navegador' : '✓ Todo guardado en este navegador';
+  const showSave = () => { const el = document.getElementById('savest'); if (el) { el.textContent = saveLabel(); el.classList.toggle('bad', saveFailed); } };
+  const saveDraftNow = async () => {
+    clearTimeout(draftT); draftT = null;
+    draft.savedAt = Date.now();
+    saveFailed = !(await persist(DRAFT_KEY, draft));
+    if (!saveFailed) lastSaved = new Date();
+    showSave();
+    if (saveFailed) toast('No se pudo guardar el quiz en este navegador. Descarga una copia en Opciones avanzadas para no perder los cambios.');
+    return !saveFailed;
+  };
+  const saveDraft = () => { clearTimeout(draftT); draftT = setTimeout(saveDraftNow, 400); showSave(); };
   const saveGame = () => { if (!H) return; clearTimeout(gameT); gameT = setTimeout(() => { if (H) persist('qv-game', H); }, 250); };
   addEventListener('pagehide', () => { if (draftT) saveDraftNow(); });
   const brokerUrl = () => draft.broker === 'c' ? draft.custom.trim() : (BROKERS[draft.broker] || BROKERS[0]).u;
@@ -690,7 +704,7 @@ async function hostMain() {
       '<details style="margin-top:8px"><summary>Servidor en tiempo real</summary><div style="display:grid;gap:10px;margin-top:8px"><select id="broker">' + bOpts + '</select>' +
       '<input id="custom" placeholder="wss://tu-servidor:8884/mqtt" value="' + esc(draft.custom) + '"' + (draft.broker === 'c' ? '' : ' hidden') + '>' +
       '<span class="mute" style="font-size:13px">Si un servidor falla en el ensayo, cambia al otro.</span></div></details></div></section>' +
-      '<div class="sticky row"><span class="mute grow">Todo se guarda automáticamente en este navegador.</span><button class="pri" data-act="create" style="padding:14px 28px;font-size:17px">Crear sala en vivo →</button></div></div>';
+      '<div class="sticky row"><span class="grow savest" id="savest">' + esc(saveLabel()) + '</span><button data-act="saveNow">💾 Guardar</button><button class="pri" data-act="create" style="padding:14px 28px;font-size:17px">Crear sala en vivo →</button></div></div>';
     const ed = document.getElementById('editor');
     ed.addEventListener('input', e => {
       const c = e.target.closest('.qcard'); if (!c) return;
@@ -888,6 +902,7 @@ async function hostMain() {
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); break;
       }
       case 'import': document.getElementById('importfile').click(); break;
+      case 'saveNow': saveDraftNow().then(ok => { if (ok) toast('Guardado. La próxima vez que abras esta página en este navegador verás esta versión.'); }); break;
       case 'qimg': imgTarget = i; document.getElementById('qimgfile').click(); break;
       case 'noqimg': draft.questions[i].img = ''; saveDraft(); renderSetup(); break;
       case 'copyBulk': copy(document.getElementById('bulk').value); break;
