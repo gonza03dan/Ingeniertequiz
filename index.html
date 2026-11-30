@@ -522,14 +522,13 @@ async function hostMain() {
     const q = curQ();
     for (const [id, p] of players()) {
       const a = H.answers[id];
-      const speed = a ? 1 - a.ms / (q.time * 1000) : 0;
       let ok, base = 0;
       if (isNum(q)) {
         ok = !!a && a.a >= q.lo && a.a <= q.hi;
-        if (ok) { const span = Math.max(q.value - q.lo, q.hi - q.value, 1); const close = Math.max(0, 1 - Math.abs(a.a - q.value) / span); base = 500 + 400 * close + 100 * speed; }
+        if (ok) { const span = Math.max(q.value - q.lo, q.hi - q.value, 1); const close = Math.max(0, 1 - Math.abs(a.a - q.value) / span); base = 500 + 500 * close; }
       } else {
         ok = !!a && a.a === q.correct;
-        if (ok) base = 1000 * (1 - (1 - speed) / 2);
+        if (ok) base = 1000;
       }
       let pts = 0;
       if (ok) { p.st += 1; pts = Math.round(base) + Math.min(p.st - 1, 5) * 100; } else p.st = 0;
@@ -667,7 +666,7 @@ async function hostMain() {
         '<label>Mínimo aceptado<input data-f="lo" inputmode="numeric" value="' + nv(q.lo) + '" placeholder="450.000"></label>' +
         '<label>Máximo aceptado<input data-f="hi" inputmode="numeric" value="' + nv(q.hi) + '" placeholder="550.000"></label>' +
         '<label>Unidad<input data-f="unit" maxlength="8" value="' + esc(q.unit || 'COP') + '"></label></div>' +
-        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. Suman puntos si queda dentro del rango; más mientras más cerca de la respuesta correcta.</div>'
+        '<div class="mute" style="font-size:13px;margin-top:6px">Los participantes escriben un valor. Suman de 500 a 1.000 puntos si queda dentro del rango, según qué tan cerca quede de la respuesta correcta. El tiempo no da puntos.</div>'
       : '<div class="opts">' + opts + '</div><div class="mute" style="font-size:13px;margin-top:6px">Marca el círculo de la opción correcta.</div>';
     return '<div class="qcard" data-i="' + i + '"><div class="qhead"><b>Pregunta ' + (i + 1) + '</b>' +
       '<select data-f="type" aria-label="Tipo"><option value="num"' + (isNum(q) ? ' selected' : '') + '>Escribir un valor</option><option value="mc"' + (isNum(q) ? '' : ' selected') + '>Opción múltiple</option></select>' +
