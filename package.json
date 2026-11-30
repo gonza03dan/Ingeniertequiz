@@ -1,0 +1,14 @@
+{
+  "name": "quiz-ingeniarte",
+  "version": "1.0.0",
+  "description": "Quiz en vivo Ingeniarte - ¿Cuánto cuesta?",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}
